@@ -1,4 +1,11 @@
-import { loadEnv, logLevelSchema, nodeEnvSchema, portSchema } from '@mirro/shared/env';
+import {
+  loadEnv,
+  logLevelSchema,
+  nodeEnvSchema,
+  portSchema,
+  requireProductionSecrets,
+  secretSchema,
+} from '@mirro/shared/env';
 import { z } from 'zod';
 
 export const env = loadEnv(
@@ -9,5 +16,17 @@ export const env = loadEnv(
     WEB_ORIGIN: z.url(),
     DATABASE_URL: z.url(),
     REDIS_URL: z.url(),
+    JWT_SECRET: secretSchema,
+    INTERNAL_SECRET: secretSchema,
+    SYNC_INTERNAL_URL: z.url(),
+    EVAL_HOOKS: z
+      .string()
+      .optional()
+      .transform((value) => value === '1'),
   }),
 );
+
+requireProductionSecrets(env, {
+  JWT_SECRET: env.JWT_SECRET,
+  INTERNAL_SECRET: env.INTERNAL_SECRET,
+});

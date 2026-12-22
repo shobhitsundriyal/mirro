@@ -3,6 +3,10 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
+  "exports": {
+    "./app": "./src/app.ts",
+    "./sync-client": "./src/sync-client.ts"
+  },
   "scripts": {
     "dev": "tsx watch --env-file-if-exists=../../.env src/index.ts",
     "build": "tsup",
@@ -12,11 +16,16 @@
   },
   "dependencies": {
     "@fastify/cors": "11.4.3",
+    "@fastify/helmet": "13.2.1",
+    "@fastify/rate-limit": "11.3.0",
     "@mirro/db": "workspace:*",
     "@mirro/shared": "workspace:*",
+    "@node-rs/argon2": "2.2.2",
     "drizzle-orm": "0.45.4",
     "fastify": "5.12.10",
+    "fastify-type-provider-zod": "7.0.0",
     "ioredis": "6.2.0",
+    "jose": "6.3.1",
     "pg": "8.23.1",
     "pino-pretty": "13.2.0",
     "zod": "4.6.7"

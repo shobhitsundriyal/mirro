@@ -41,4 +41,5 @@ pnpm dev
 | `pnpm typecheck`                    | Type-check every package                              |
 | `pnpm lint`                         | ESLint for the whole repo                             |
 | `pnpm test`                         | Run tests                                             |
+| `pnpm test:integration`             | API + sync + Postgres tests; needs `pnpm infra:up`    |
 | `pnpm format` / `pnpm format:check` | Prettier write or check                               |

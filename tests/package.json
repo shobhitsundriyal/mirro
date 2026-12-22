@@ -1,0 +1,28 @@
+{
+  "name": "@mirro/integration-tests",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test:integration": "vitest run"
+  },
+  "dependencies": {
+    "@mirro/api": "workspace:*",
+    "@mirro/db": "workspace:*",
+    "@mirro/shared": "workspace:*",
+    "@mirro/sync": "workspace:*",
+    "@hocuspocus/provider": "4.11.0",
+    "drizzle-orm": "0.45.4",
+    "pg": "8.23.1",
+    "y-protocols": "1.0.7",
+    "yjs": "13.6.33",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.5",
+    "@types/pg": "8.23.1",
+    "typescript": "6.0.3",
+    "vitest": "5.1.2"
+  }
+}

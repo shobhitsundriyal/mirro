@@ -18,6 +18,7 @@
     "lint": "eslint .",
     "typecheck": "turbo run typecheck",
     "test": "turbo run test",
+    "test:integration": "pnpm --filter @mirro/integration-tests test:integration",
     "format": "prettier --write .",
     "format:check": "prettier --check ."
   },

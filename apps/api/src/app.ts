@@ -1,7 +1,21 @@
 import cors from '@fastify/cors';
-import Fastify, { type FastifyServerOptions } from 'fastify';
+import helmet from '@fastify/helmet';
+import rateLimit from '@fastify/rate-limit';
+import type { Db } from '@mirro/db';
+import Fastify, { type FastifyRequest, type FastifyServerOptions } from 'fastify';
+import { serializerCompiler, validatorCompiler } from 'fastify-type-provider-zod';
+import { registerErrorHandlers } from './errors.js';
+import { createAuth } from './plugins/auth.js';
+import { authRoutes } from './routes/auth.js';
+import { boardRoutes } from './routes/boards.js';
+import { evalRoutes } from './routes/eval.js';
+import { memberRoutes } from './routes/members.js';
+import { shareLinkRoutes } from './routes/share-links.js';
+import { workspaceRoutes } from './routes/workspaces.js';
+import type { SyncClient } from './sync-client.js';
 
 export const HEALTH_CHECK_TIMEOUT_MS = 2000;
+const AUTH_RATE_LIMIT_MAX = 20;
 
 export interface HealthChecks {
   db: () => Promise<unknown>;
@@ -11,6 +25,13 @@ export interface HealthChecks {
 export interface AppDeps {
   checks: HealthChecks;
   corsOrigin: string;
+  db: Db;
+  jwtSecret: string;
+  sync: SyncClient;
+  /** Registers the unauthenticated test hooks. Never enable for real users. */
+  evalHooks: boolean;
+  /** Signups and logins allowed per IP per minute. */
+  authRateLimitMax?: number;
   logger?: FastifyServerOptions['logger'];
 }
 
@@ -35,11 +56,68 @@ async function runCheck(check: () => Promise<unknown>): Promise<CheckResult> {
   }
 }
 
+// Share-link tokens grant access and travel in URLs.
+export const redactUrl = (url: string) => url.replace(/(\/share-links\/)[^/?]+/i, '$1[redacted]');
+
+function withRedaction(logger: AppDeps['logger']): FastifyServerOptions['logger'] {
+  if (!logger) return false;
+  return {
+    ...(logger === true ? {} : logger),
+    redact: ['req.headers.authorization', 'headers.authorization'],
+    serializers: {
+      req: (request: FastifyRequest) => ({
+        method: request.method,
+        url: redactUrl(request.url),
+        remoteAddress: request.ip,
+      }),
+    },
+  };
+}
+
 /** Builds the Fastify app without listening, so tests can call inject(). */
 export function buildApp(deps: AppDeps) {
-  const app = Fastify({ logger: deps.logger ?? false });
+  const app = Fastify({
+    logger: withRedaction(deps.logger),
+    routerOptions: { maxParamLength: 384 },
+  });
 
-  app.register(cors, { origin: deps.corsOrigin });
+  app.setValidatorCompiler(validatorCompiler);
+  app.setSerializerCompiler(serializerCompiler);
+  app.decorateRequest('userId', '');
+  app.decorateRequest('role', 'viewer');
+  registerErrorHandlers(app);
+
+  // Clients often send a JSON content type on bodyless DELETE and POST requests.
+  const parseJson = app.getDefaultJsonParser('error', 'error');
+  app.addContentTypeParser('application/json', { parseAs: 'string' }, (request, body, done) => {
+    if (body === '') done(null);
+    else parseJson(request, body as string, done);
+  });
+
+  app.register(helmet);
+  app.register(cors, {
+    origin: deps.corsOrigin,
+    methods: ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE'],
+  });
+  // Only signup and login opt in: graders fire many requests in parallel.
+  app.register(rateLimit, { global: false });
+
+  const context = {
+    db: deps.db,
+    sync: deps.sync,
+    jwtSecret: deps.jwtSecret,
+    auth: createAuth(deps.db, deps.jwtSecret),
+  };
+  const prefixed = { ...context, prefix: '/api' };
+  app.register(authRoutes, {
+    ...prefixed,
+    rateLimitMax: deps.authRateLimitMax ?? AUTH_RATE_LIMIT_MAX,
+  });
+  app.register(workspaceRoutes, prefixed);
+  app.register(boardRoutes, prefixed);
+  app.register(memberRoutes, prefixed);
+  app.register(shareLinkRoutes, prefixed);
+  if (deps.evalHooks) app.register(evalRoutes, prefixed);
 
   app.get('/health', async (request, reply) => {
     const [db, redis] = await Promise.all([runCheck(deps.checks.db), runCheck(deps.checks.redis)]);

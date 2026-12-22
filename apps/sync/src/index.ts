@@ -1,14 +1,14 @@
-import { Server } from '@hocuspocus/server';
 import { createDb, pingDb } from '@mirro/db';
 import pino from 'pino';
 import { env } from './env.js';
+import { createSyncServer } from './server.js';
 
 const logger = pino({
   level: env.LOG_LEVEL,
   ...(env.NODE_ENV === 'development' ? { transport: { target: 'pino-pretty' } } : {}),
 });
 
-const { pool } = createDb(env.DATABASE_URL);
+const { db, pool } = createDb(env.DATABASE_URL);
 
 try {
   await pingDb(pool);
@@ -17,25 +17,15 @@ try {
   logger.error({ err }, 'database unreachable at startup');
 }
 
-// S0: no auth and no persistence yet. S1 adds onAuthenticate and onLoadDocument / onStoreDocument.
-const server = new Server({ port: env.SYNC_PORT, stopOnSignals: false, quiet: true });
-
-// Hocuspocus answers every plain HTTP request with "Welcome to Hocuspocus!" and its onRequest hook
-// cannot end the response itself. So take over the request listener: /health is ours, and every
-// other request goes to Hocuspocus unchanged.
-server.httpServer.removeAllListeners('request');
-server.httpServer.on('request', (req, res) => {
-  const path = req.url?.split('?')[0];
-  if (req.method === 'GET' && path === '/health') {
-    res.writeHead(200, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify({ status: 'ok' }));
-    return;
-  }
-  void server.requestHandler(req, res);
+const server = createSyncServer({
+  db,
+  logger,
+  jwtSecret: env.JWT_SECRET,
+  internalSecret: env.INTERNAL_SECRET,
 });
 
-await server.listen(env.SYNC_PORT);
-logger.info({ port: env.SYNC_PORT }, 'sync server listening');
+const port = await server.listen(env.SYNC_PORT);
+logger.info({ port }, 'sync server listening');
 
 let shuttingDown = false;
 

@@ -2,13 +2,18 @@ import { createDb, pingDb } from '@mirro/db';
 import { Redis } from 'ioredis';
 import { buildApp } from './app.js';
 import { env } from './env.js';
+import { createSyncClient } from './sync-client.js';
 
 const isDev = env.NODE_ENV === 'development';
 
-const { pool } = createDb(env.DATABASE_URL);
+const { db, pool } = createDb(env.DATABASE_URL);
 const redis = new Redis(env.REDIS_URL);
 
 const app = buildApp({
+  db,
+  jwtSecret: env.JWT_SECRET,
+  sync: createSyncClient({ url: env.SYNC_INTERNAL_URL, secret: env.INTERNAL_SECRET }),
+  evalHooks: env.EVAL_HOOKS,
   corsOrigin: env.WEB_ORIGIN,
   logger: isDev
     ? { level: env.LOG_LEVEL, transport: { target: 'pino-pretty' } }

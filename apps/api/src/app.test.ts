@@ -1,10 +1,19 @@
+import type { Db } from '@mirro/db';
 import { afterEach, describe, expect, it } from 'vitest';
 import { buildApp, type HealthChecks } from './app.js';
+import type { SyncClient } from './sync-client.js';
 
 const apps: ReturnType<typeof buildApp>[] = [];
 
 function makeApp(checks: HealthChecks) {
-  const app = buildApp({ checks, corsOrigin: 'http://localhost:5173' });
+  const app = buildApp({
+    checks,
+    corsOrigin: 'http://localhost:5173',
+    db: {} as Db,
+    jwtSecret: 'test-secret-test-secret-test-secret',
+    sync: {} as SyncClient,
+    evalHooks: false,
+  });
   apps.push(app);
   return app;
 }
