@@ -306,7 +306,8 @@ Enabled only when `EVAL_HOOKS=1`.
 - [x] Choose the deployment host (S2.5): one Hostinger KVM 2 VPS
 - [x] Create the public GitHub repo (https://github.com/shobhitsundriyal/mirro)
 - [x] S2: when sync sends a `{type:'role'}` message, the web client must drop its local doc and resync. Otherwise edits made while read-only stay stuck, or get uploaded after a promotion
-- [ ] S2.5: set Fastify `trustProxy` for the chosen host. The login rate limit is per IP, so behind a proxy all users would share one bucket
+- [x] S2.5: set Fastify `trustProxy`, so the login rate limit is per visitor (checked live on IPv4 and IPv6)
+- [ ] Web app: add a Share button and dialog (add members by email with a role, create share links). The API already supports both
 - [ ] S2.5: choose where the nightly Postgres backup is copied, outside Hostinger
 - [ ] S6: with two sync instances, the API's "access changed" and "close board" calls must reach both, and saving must be re-checked, because both would store the same edit
 - [ ] After grading: set `EVAL_HOOKS=0` in production
