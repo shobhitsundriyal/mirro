@@ -123,6 +123,9 @@ export const api = {
   createBoard: (body: CreateBoardBody): Promise<Board> =>
     request(boardSchema, '/boards', { method: 'POST', body }),
 
+  deleteBoard: (boardId: string): Promise<null> =>
+    request(z.null(), `/boards/${boardId}`, { method: 'DELETE' }),
+
   members: (scope: Scope): Promise<Member[]> =>
     request(z.array(memberSchema), `${scopePath(scope)}/members`),
 

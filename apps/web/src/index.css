@@ -1,6 +1,7 @@
 :root {
   color-scheme: light;
   --page-bg: #f8fafc;
+  --dot: #a3b1c6;
   --surface: #ffffff;
   --text: #1f2937;
   --text-soft: #374151;
@@ -30,6 +31,7 @@
 :root[data-theme='dark'] {
   color-scheme: dark;
   --page-bg: #0f172a;
+  --dot: #4b5b73;
   --surface: #1e293b;
   --text: #e2e8f0;
   --text-soft: #cbd5e1;
@@ -102,4 +104,10 @@ body,
 /* The default backdrop is too faint to show on the dark theme. */
 .share-dialog::backdrop {
   background: rgba(0, 0, 0, 0.45);
+}
+
+/* The canvas backdrop. The canvas sets the tile's size and position to follow pan and zoom. */
+.board-dots {
+  background-color: var(--page-bg);
+  background-image: radial-gradient(circle, var(--dot) 1px, transparent 1.5px);
 }

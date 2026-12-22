@@ -57,7 +57,7 @@ A realtime collaborative whiteboard. The deadline is production by 2026-12-25.
 - **S2:** canvas with six object types, cursors, per-user undo, offline editing, dark mode, default workspace.
 - **S2.5:** production deploy with Docker Compose behind Caddy.
 - **S3:** share dialog, version history, 2,000-object performance, comments, mentions, notifications.
-- **After S3:** the product limits above, pending email invites, and a workspace members dialog.
+- **After S3:** the product limits above, pending email invites, a workspace members dialog, a delete button for board owners, and a dotted canvas background.
 
 Next: S4 (AI facilitator), S5 (hardening), S6 (extras).
 
@@ -79,7 +79,7 @@ Next: S4 (AI facilitator), S5 (hardening), S6 (extras).
 
 ## Known gaps
 
-- The web app has no button for deleting a board. The API supports it.
+- When a board is deleted, other people's browsers keep their local copy of it, which the app no longer shows.
 - Someone removed while their board is closed keeps the local copy in their browser.
 - The Space key does not activate a focused button on the board page, because the canvas uses it to pan.
 - Two people can get the same cursor colour.

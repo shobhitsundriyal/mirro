@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type CSSProperties, type FormEvent } from 'react';
 import {
   hasRole,
   MAX_BOARDS_PER_WORKSPACE,
@@ -9,6 +9,7 @@ import {
 } from '@mirro/shared';
 
 import { api, ApiError } from './api';
+import { deleteLocalCopy, localCopyName } from './board/local-copy';
 import { ShareDialog } from './board/ShareDialog';
 import { HealthChip } from './HealthChip';
 import { NotificationBell } from './NotificationBell';
@@ -134,6 +135,11 @@ export function BoardList() {
     }
   }
 
+  function removeBoard(boardId: string) {
+    setBoards((prev) => prev?.filter((b) => b.id !== boardId) ?? null);
+    if (user) void deleteLocalCopy(localCopyName(user.id, boardId));
+  }
+
   return (
     <main style={{ ...ui.page, alignItems: 'flex-start', height: '100%', overflowY: 'auto' }}>
       <div
@@ -241,12 +247,12 @@ export function BoardList() {
           </p>
         )}
 
-        <BoardLinks boards={boardsHere ?? []} />
+        <BoardLinks boards={boardsHere ?? []} onDeleted={removeBoard} />
 
         {shared.length > 0 && (
           <>
             <h2 style={{ margin: 0, fontSize: 16 }}>Shared with you</h2>
-            <BoardLinks boards={shared} />
+            <BoardLinks boards={shared} onDeleted={removeBoard} />
           </>
         )}
       </div>
@@ -262,7 +268,13 @@ export function BoardList() {
   );
 }
 
-function BoardLinks({ boards }: { boards: Board[] }) {
+function BoardLinks({
+  boards,
+  onDeleted,
+}: {
+  boards: Board[];
+  onDeleted: (boardId: string) => void;
+}) {
   return (
     <ul
       style={{
@@ -275,30 +287,129 @@ function BoardLinks({ boards }: { boards: Board[] }) {
       }}
     >
       {boards.map((board) => (
-        <li key={board.id}>
-          <a
-            href={`/boards/${board.id}`}
-            onClick={(e) => {
-              e.preventDefault();
-              navigate(`/boards/${board.id}`);
-            }}
-            style={{
-              display: 'flex',
-              justifyContent: 'space-between',
-              padding: '12px 14px',
-              background: 'var(--surface)',
-              borderRadius: 8,
-              color: 'var(--text)',
-              textDecoration: 'none',
-              boxShadow: 'var(--shadow-row)',
-              fontFamily: ui.page.fontFamily,
-            }}
-          >
-            <span>{board.title}</span>
-            <span style={ui.muted}>{board.role}</span>
-          </a>
-        </li>
+        <BoardRow key={board.id} board={board} onDeleted={onDeleted} />
       ))}
     </ul>
+  );
+}
+
+const rowStyle: CSSProperties = {
+  display: 'flex',
+  alignItems: 'center',
+  background: 'var(--surface)',
+  borderRadius: 8,
+  boxShadow: 'var(--shadow-row)',
+  fontFamily: ui.page.fontFamily,
+};
+
+const dangerButton: CSSProperties = { ...ui.secondaryButton, color: 'var(--danger)' };
+
+/** A link to a board. Its owner can delete it, after confirming in the same row. */
+function BoardRow({ board, onDeleted }: { board: Board; onDeleted: (boardId: string) => void }) {
+  const [confirming, setConfirming] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const deleteRef = useRef<HTMLButtonElement>(null);
+  const cancelRef = useRef<HTMLButtonElement>(null);
+  const cancelled = useRef(false);
+
+  // Cancel is the safe default, also after a failure, as disabling the buttons dropped the focus.
+  useEffect(() => {
+    if (confirming && !deleting) cancelRef.current?.focus();
+    if (!confirming && cancelled.current) {
+      cancelled.current = false;
+      deleteRef.current?.focus();
+    }
+  }, [confirming, deleting]);
+
+  function cancel() {
+    cancelled.current = true;
+    setConfirming(false);
+    setError(null);
+  }
+
+  async function deleteBoard() {
+    setError(null);
+    setDeleting(true);
+    try {
+      await api.deleteBoard(board.id);
+    } catch (err) {
+      // A 404 means it is already gone, which is what was asked for.
+      if (!(err instanceof ApiError && err.status === 404)) {
+        setError(err instanceof ApiError ? err.message : 'Could not delete the board');
+        setDeleting(false);
+        return;
+      }
+    }
+    onDeleted(board.id);
+  }
+
+  if (confirming) {
+    return (
+      <li
+        style={{ ...rowStyle, flexWrap: 'wrap', gap: 8, padding: '8px 8px 8px 14px' }}
+        onKeyDown={(e) => {
+          if (e.key === 'Escape' && !deleting) cancel();
+        }}
+      >
+        <span style={{ flex: 1, minWidth: 200 }}>
+          Delete “{board.title}” for everyone? This cannot be undone.
+        </span>
+        <button type="button" disabled={deleting} style={dangerButton} onClick={deleteBoard}>
+          Delete
+        </button>
+        <button
+          ref={cancelRef}
+          type="button"
+          disabled={deleting}
+          style={ui.secondaryButton}
+          onClick={cancel}
+        >
+          Cancel
+        </button>
+        {error && (
+          <p role="alert" style={{ ...ui.error, width: '100%' }}>
+            {error}
+          </p>
+        )}
+      </li>
+    );
+  }
+
+  return (
+    <li style={rowStyle}>
+      <a
+        href={`/boards/${board.id}`}
+        onClick={(e) => {
+          e.preventDefault();
+          navigate(`/boards/${board.id}`);
+        }}
+        style={{
+          flex: 1,
+          minWidth: 0,
+          display: 'flex',
+          justifyContent: 'space-between',
+          gap: 8,
+          padding: '12px 14px',
+          borderRadius: 8,
+          color: 'var(--text)',
+          textDecoration: 'none',
+        }}
+      >
+        <span>{board.title}</span>
+        <span style={ui.muted}>{board.role}</span>
+      </a>
+      {board.role === 'owner' && (
+        <button
+          ref={deleteRef}
+          type="button"
+          aria-label={`Delete ${board.title}`}
+          style={{ ...dangerButton, marginRight: 8 }}
+          onClick={() => setConfirming(true)}
+        >
+          Delete
+        </button>
+      )}
+    </li>
   );
 }

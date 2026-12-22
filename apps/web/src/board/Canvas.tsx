@@ -57,6 +57,7 @@ import {
   createListCache,
   createPathCache,
   cullArea,
+  dotGrid,
   fitView,
   paintedContentBounds,
   visibleObjects,
@@ -317,6 +318,14 @@ export function Canvas(props: CanvasProps) {
     const view: View = stage
       ? { x: stage.x(), y: stage.y(), scale: stage.scaleX() }
       : { x: 0, y: 0, scale: 1 };
+    // Straight to the element, as the stage moves without a render. The gradient's dot is in the
+    // middle of its tile, hence the half gap.
+    const container = containerRef.current;
+    if (container) {
+      const { gap, x, y } = dotGrid(view);
+      container.style.backgroundSize = `${gap}px ${gap}px`;
+      container.style.backgroundPosition = `${x - gap / 2}px ${y - gap / 2}px`;
+    }
     const next = cullArea(areaRef.current, view, sizeRef.current, contentRef.current);
     if (next !== areaRef.current) {
       areaRef.current = next;
@@ -1149,7 +1158,12 @@ export function Canvas(props: CanvasProps) {
 
   return (
     // Before Konva hit-tests a press, which may come in the middle of a wheel gesture.
-    <div ref={containerRef} style={cursorStyle} onPointerDownCapture={resumeHits}>
+    <div
+      ref={containerRef}
+      className="board-dots"
+      style={cursorStyle}
+      onPointerDownCapture={resumeHits}
+    >
       {size.width > 0 && size.height > 0 && (
         <Stage
           ref={stageRef}

@@ -9,6 +9,7 @@ import * as Y from 'yjs';
 
 import { env } from '../env';
 import { emitLive } from '../live';
+import { deleteLocalCopy, localCopyName } from './local-copy';
 import { createObjectStore } from './object-store';
 import { LOCAL_ORIGIN } from './ops';
 
@@ -44,16 +45,6 @@ export function colorFor(userId: string): string {
   let hash = 0;
   for (const char of userId) hash = (hash * 31 + char.charCodeAt(0)) >>> 0;
   return PALETTE[hash % PALETTE.length] ?? PALETTE[0]!;
-}
-
-function deleteLocalCopy(name: string): Promise<void> {
-  return new Promise((resolve) => {
-    const request = indexedDB.deleteDatabase(name);
-    request.onsuccess = () => resolve();
-    request.onerror = () => resolve();
-    // A blocked delete finishes once the other connection closes. Do not wait for it.
-    request.onblocked = () => resolve();
-  });
 }
 
 function parseStateless(payload: string) {
@@ -98,7 +89,7 @@ export function useBoardSession(
   useEffect(() => {
     let disposed = false;
     let dispose: () => Promise<void> = async () => {};
-    const dbName = `mirro:${user.id}:${boardId}`;
+    const dbName = localCopyName(user.id, boardId);
 
     void (async () => {
       if (resetLocal.current) {

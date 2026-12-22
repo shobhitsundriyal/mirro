@@ -446,7 +446,7 @@ function BoardView({ board, user, token }: { board: Board; user: User; token: st
 
       {denied ? (
         <main style={{ ...ui.page, flex: 1, minHeight: 0 }}>
-          <NoAccess message="You no longer have access to this board." />
+          <NoAccess message="This board was deleted, or you no longer have access to it." />
         </main>
       ) : (
         <div style={{ flex: 1, minHeight: 0, display: 'flex' }}>

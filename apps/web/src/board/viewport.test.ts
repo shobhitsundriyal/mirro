@@ -7,6 +7,7 @@ import {
   createListCache,
   createPathCache,
   cullArea,
+  dotGrid,
   fitView,
   paintedBounds,
   paintedContentBounds,
@@ -169,6 +170,43 @@ describe('fit', () => {
   it('zooms about a screen point', () => {
     const view = zoomAbout({ x: 10, y: 20, scale: 1 }, { x: 110, y: 220 }, 2);
     expect(view).toEqual({ x: -90, y: -180, scale: 2 });
+  });
+});
+
+describe('dot grid', () => {
+  /** How far a coordinate is from a whole number of gaps after the board's origin. */
+  const offGrid = (at: number, origin: number, gap: number) =>
+    Math.abs((at - origin) / gap - Math.round((at - origin) / gap));
+
+  it('is 24 pixels apart at 100%', () => {
+    expect(dotGrid({ x: 0, y: 0, scale: 1 })).toEqual({ gap: 24, x: 0, y: 0 });
+  });
+
+  it('keeps the gap in range at every zoom, by powers of two', () => {
+    for (let scale = 0.05; scale <= 4; scale += 0.01) {
+      const { gap } = dotGrid({ x: 0, y: 0, scale });
+      expect(gap).toBeGreaterThanOrEqual(16);
+      expect(gap).toBeLessThan(32);
+      const doublings = Math.log2(gap / (24 * scale));
+      expect(doublings).toBeCloseTo(Math.round(doublings));
+    }
+    expect(dotGrid({ x: 0, y: 0, scale: 4 }).gap).toBe(24);
+  });
+
+  it('stays on the board through a pan and a zoom', () => {
+    const start = { x: 5, y: 7, scale: 1 };
+    const panned = { ...start, x: start.x + 103, y: start.y - 250 };
+    const zoomed = zoomAbout(panned, { x: 400, y: 300 }, 0.3);
+    for (const view of [start, panned, zoomed]) {
+      const { gap, x, y } = dotGrid(view);
+      expect(offGrid(x, view.x, gap)).toBeCloseTo(0);
+      expect(offGrid(y, view.y, gap)).toBeCloseTo(0);
+    }
+  });
+
+  it('keeps the offsets in [0, gap) at negative positions', () => {
+    expect(dotGrid({ x: -10, y: -50, scale: 1 })).toEqual({ gap: 24, x: 14, y: 22 });
+    expect(dotGrid({ x: -48, y: -1e-17, scale: 1 })).toEqual({ gap: 24, x: 0, y: 0 });
   });
 });
 

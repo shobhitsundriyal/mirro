@@ -16,6 +16,22 @@ export interface Size {
   height: number;
 }
 
+/** Board units between the background dots at 100%. */
+const DOT_SPACING = 24;
+
+/**
+ * The background dots, in screen pixels: how far apart they are, and where in [0, gap) the one on
+ * board point (0, 0) falls. Zoomed, the board spacing doubles or halves, so that the gap stays in
+ * [16, 32) and the dots neither crowd together nor drift off the screen.
+ */
+export function dotGrid(view: View): { gap: number; x: number; y: number } {
+  let gap = DOT_SPACING * view.scale;
+  while (gap < 16) gap *= 2;
+  while (gap >= 32) gap /= 2;
+  const wrap = (offset: number) => ((offset % gap) + gap) % gap;
+  return { gap, x: wrap(view.x), y: wrap(view.y) };
+}
+
 /** Room for what is drawn outside an object's box: stroke, shadow and a frame's title. */
 const OBJECT_PAD = 30;
 /** An actor's label is up to 140 wide, under a figure that may be very narrow. */
