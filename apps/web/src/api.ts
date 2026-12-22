@@ -6,6 +6,7 @@ import {
   type AuthResponse,
   type Board,
   type CreateBoardBody,
+  type CreateWorkspaceBody,
   type LoginBody,
   type SignupBody,
   type Workspace,
@@ -13,7 +14,7 @@ import {
 import { z } from 'zod';
 
 import { env } from './env';
-import { getToken } from './session';
+import { clearSession, getToken } from './session';
 
 export class ApiError extends Error {
   constructor(
@@ -55,6 +56,11 @@ async function request<S extends z.ZodType>(
 
   const json: unknown = await response.json().catch(() => null);
   if (!response.ok) {
+    // The server rejected our token, so sign out. Skipped if the user has signed in again
+    // since this request was sent, and for the auth routes, where 401 means bad credentials.
+    if (response.status === 401 && token && token === getToken() && !path.startsWith('/auth/')) {
+      clearSession();
+    }
     const parsed = errorBodySchema.safeParse(json);
     throw new ApiError(
       response.status,
@@ -74,6 +80,9 @@ export const api = {
     request(authResponseSchema, '/auth/signup', { method: 'POST', body }),
 
   workspaces: (): Promise<Workspace[]> => request(z.array(workspaceSchema), '/workspaces'),
+
+  createWorkspace: (body: CreateWorkspaceBody): Promise<Workspace> =>
+    request(workspaceSchema, '/workspaces', { method: 'POST', body }),
 
   boards: (workspaceId?: string): Promise<Board[]> =>
     request(

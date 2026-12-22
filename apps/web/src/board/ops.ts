@@ -3,20 +3,25 @@
 import {
   createObject,
   deleteObject,
+  getObjectsMap,
   listObjects,
+  reorderObjects,
   updateObject,
   type BoardObject,
   type CreateObjectInput,
   type ConnectorEnd,
   type ObjectType,
+  type ReorderDirection,
   type UpdateObjectInput,
 } from '@mirro/shared';
 import type * as Y from 'yjs';
 
+import { boxOf, centreOf, containsPoint, type Point } from './geometry';
+
 export const LOCAL_ORIGIN = 'local-edit';
 
 export const DEFAULT_SIZE: Record<
-  Exclude<ObjectType, 'connector'>,
+  Exclude<ObjectType, 'connector' | 'draw'>,
   { w: number; h: number; text: string }
 > = {
   sticky: { w: 200, h: 160, text: '' },
@@ -26,22 +31,97 @@ export const DEFAULT_SIZE: Record<
   frame: { w: 420, h: 300, text: 'Frame' },
 };
 
+/** The topmost frame under a point. `objects` is back to front, as listObjects returns it. */
+export function frameAt(objects: readonly BoardObject[], point: Point): BoardObject | undefined {
+  return objects.findLast(
+    (object) => object.type === 'frame' && containsPoint(boxOf(object), point),
+  );
+}
+
+/** Items in no frame whose centre is inside this one. */
+export function looseInside(objects: readonly BoardObject[], frame: BoardObject): BoardObject[] {
+  return objects.filter(
+    (object) =>
+      !object.parentId &&
+      object.type !== 'frame' &&
+      object.type !== 'connector' &&
+      containsPoint(boxOf(frame), centreOf(object)),
+  );
+}
+
+/** Every object that moves with the grabbed ones: a frame carries its children. */
+export function movingSet(objects: readonly BoardObject[], grabbed: readonly string[]): string[] {
+  const result = new Set(grabbed);
+  const frames = new Set(
+    objects.filter((o) => o.type === 'frame' && result.has(o.id)).map((o) => o.id),
+  );
+  for (const object of objects) {
+    if (object.parentId && frames.has(object.parentId)) result.add(object.id);
+  }
+  return [...result];
+}
+
+/** For each of these ids that is a frame, sticks the loose items inside it. */
+function adoptLooseItems(doc: Y.Doc, ids: readonly string[]): void {
+  const objects = listObjects(doc);
+  const adopted = new Set<string>();
+  for (const frame of objects) {
+    if (frame.type !== 'frame' || !ids.includes(frame.id)) continue;
+    for (const object of looseInside(objects, frame)) {
+      // Where two of the frames overlap, the lower one has it already.
+      if (adopted.has(object.id)) continue;
+      adopted.add(object.id);
+      updateObject(doc, object.id, { parentId: frame.id }, LOCAL_ORIGIN);
+    }
+  }
+}
+
+/** Creates an item, stuck to the frame under its centre; a new frame takes in what it covers. */
+function createItem(doc: Y.Doc, input: CreateObjectInput, createdBy: string): string {
+  let id = '';
+  doc.transact(() => {
+    const parentId =
+      input.type === 'frame'
+        ? null
+        : (frameAt(listObjects(doc), centreOf({ ...input, rotation: 0 }))?.id ?? null);
+    id = createObject(doc, { ...input, parentId }, { createdBy, origin: LOCAL_ORIGIN });
+    if (input.type === 'frame') adoptLooseItems(doc, [id]);
+  }, LOCAL_ORIGIN);
+  return id;
+}
+
 export function createShape(
   doc: Y.Doc,
-  type: Exclude<ObjectType, 'connector'>,
-  centre: { x: number; y: number },
+  type: Exclude<ObjectType, 'connector' | 'draw'>,
+  centre: Point,
   createdBy: string,
 ): string {
   const size = DEFAULT_SIZE[type];
-  const input: CreateObjectInput = {
-    type,
-    x: Math.round(centre.x - size.w / 2),
-    y: Math.round(centre.y - size.h / 2),
-    w: size.w,
-    h: size.h,
-    text: size.text,
-  };
-  return createObject(doc, input, { createdBy, origin: LOCAL_ORIGIN });
+  return createItem(
+    doc,
+    {
+      type,
+      x: Math.round(centre.x - size.w / 2),
+      y: Math.round(centre.y - size.h / 2),
+      w: size.w,
+      h: size.h,
+      text: size.text,
+    },
+    createdBy,
+  );
+}
+
+export function createStroke(
+  doc: Y.Doc,
+  stroke: { x: number; y: number; w: number; h: number; points: number[] },
+  style: { variant: 'default' | 'thin' | 'thick' | 'marker'; color: string },
+  createdBy: string,
+): string {
+  return createItem(
+    doc,
+    { type: 'draw', ...stroke, text: '', variant: style.variant, stroke: style.color },
+    createdBy,
+  );
 }
 
 export function createConnector(
@@ -80,6 +160,38 @@ export function updateFields(doc: Y.Doc, id: string, patch: UpdateObjectInput): 
   updateObject(doc, id, patch, LOCAL_ORIGIN);
 }
 
+/** Stores new positions and sizes. A frame that was resized takes in what it now covers. */
+export function resizeObjects(
+  doc: Y.Doc,
+  patches: readonly { id: string; patch: UpdateObjectInput }[],
+): void {
+  doc.transact(() => {
+    for (const { id, patch } of patches) updateObject(doc, id, patch, LOCAL_ORIGIN);
+    adoptLooseItems(
+      doc,
+      patches.map(({ id }) => id),
+    );
+  }, LOCAL_ORIGIN);
+}
+
+/** Sticks each object to a frame, or with null takes it out. */
+export function setParents(
+  doc: Y.Doc,
+  changes: readonly { id: string; parentId: string | null }[],
+): void {
+  doc.transact(() => {
+    for (const { id, parentId } of changes) updateObject(doc, id, { parentId }, LOCAL_ORIGIN);
+  }, LOCAL_ORIGIN);
+}
+
+export function arrangeObjects(
+  doc: Y.Doc,
+  ids: readonly string[],
+  direction: ReorderDirection,
+): void {
+  reorderObjects(doc, ids, direction, LOCAL_ORIGIN);
+}
+
 /**
  * Deletes the objects, and with them the connectors that point at them. Children of a deleted
  * frame are kept and moved out to the top level.
@@ -110,55 +222,64 @@ export function duplicateObjects(
   createdBy: string,
   offset: { x: number; y: number },
 ): string[] {
+  // Back to front, so the copies stack as the originals do.
   const ordered = [...snapshots].sort((a, b) => (a.z < b.z ? -1 : a.z > b.z ? 1 : 0));
-  const idMap = new Map<string, string>();
+  // Ids are chosen up front: a child or a connector may come before what it refers to.
+  const idMap = new Map(
+    ordered.filter((o) => o.type !== 'connector').map((o) => [o.id, crypto.randomUUID()]),
+  );
   const created: string[] = [];
+  const meta = { createdBy, origin: LOCAL_ORIGIN };
 
   doc.transact(() => {
+    // A copy whose frame is not copied stays in that frame, if it is still there.
+    const parentOf = (parentId: string | null) => {
+      if (!parentId) return null;
+      const stays = getObjectsMap(doc).get(parentId)?.get('type') === 'frame';
+      return idMap.get(parentId) ?? (stays ? parentId : null);
+    };
     for (const object of ordered) {
-      if (object.type === 'connector') continue;
-      const id = createObject(
-        doc,
-        {
-          type: object.type,
-          x: object.x + offset.x,
-          y: object.y + offset.y,
-          w: object.w,
-          h: object.h,
-          text: object.text,
-          variant: object.variant,
-          rotation: object.rotation,
-          fill: object.fill,
-          stroke: object.stroke,
-          // A copied child stays in its frame only when the frame is copied too.
-          parentId:
-            object.parentId && idMap.has(object.parentId) ? idMap.get(object.parentId) : null,
-        },
-        { createdBy, origin: LOCAL_ORIGIN },
-      );
-      idMap.set(object.id, id);
-      created.push(id);
-    }
-    for (const object of ordered) {
-      if (object.type !== 'connector' || !object.from || !object.to) continue;
-      const from = idMap.get(object.from.objectId);
-      const to = idMap.get(object.to.objectId);
-      if (!from || !to) continue;
+      if (object.type === 'connector') {
+        const from = object.from && idMap.get(object.from.objectId);
+        const to = object.to && idMap.get(object.to.objectId);
+        if (!from || !to) continue;
+        created.push(
+          createObject(
+            doc,
+            {
+              type: 'connector',
+              x: object.x,
+              y: object.y,
+              w: 0,
+              h: 0,
+              text: object.text,
+              variant: object.variant,
+              from: { objectId: from, anchor: object.from!.anchor },
+              to: { objectId: to, anchor: object.to!.anchor },
+            },
+            meta,
+          ),
+        );
+        continue;
+      }
       created.push(
         createObject(
           doc,
           {
-            type: 'connector',
-            x: object.x,
-            y: object.y,
-            w: 0,
-            h: 0,
+            type: object.type,
+            x: object.x + offset.x,
+            y: object.y + offset.y,
+            w: object.w,
+            h: object.h,
             text: object.text,
             variant: object.variant,
-            from: { objectId: from, anchor: object.from.anchor },
-            to: { objectId: to, anchor: object.to.anchor },
+            rotation: object.rotation,
+            fill: object.fill,
+            stroke: object.stroke,
+            points: object.points,
+            parentId: parentOf(object.parentId),
           },
-          { createdBy, origin: LOCAL_ORIGIN },
+          { ...meta, id: idMap.get(object.id)! },
         ),
       );
     }

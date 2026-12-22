@@ -135,6 +135,8 @@ export function useBoardSession(
       objectsMap.observeDeep(schedule);
       void persistence.whenSynced.then(schedule);
 
+      let denied = false;
+
       const provider = new HocuspocusProvider({
         url: env.VITE_SYNC_URL,
         name: boardId,
@@ -143,18 +145,19 @@ export function useBoardSession(
         awareness,
         onStatus: ({ status: connection }) => {
           if (disposed) return;
-          setStatus(
-            connection === 'connected'
-              ? 'online'
-              : connection === 'connecting'
-                ? 'connecting'
-                : 'offline',
-          );
+          setStatus((current) => {
+            if (current === 'denied') return current;
+            if (connection === 'connected') return 'online';
+            // Retries while offline must not hide the banner.
+            if (connection === 'connecting' && current !== 'offline') return 'connecting';
+            return 'offline';
+          });
         },
         onDisconnect: () => {
           if (!disposed) setStatus((current) => (current === 'denied' ? current : 'offline'));
         },
         onAuthenticationFailed: () => {
+          denied = true;
           if (!disposed) setStatus('denied');
         },
         onStateless: ({ payload }) => {
@@ -166,10 +169,32 @@ export function useBoardSession(
         },
       });
 
+      // The socket only notices a lost network after a long timeout, and retries with a long
+      // backoff. The browser knows both sooner.
+      const goOffline = () => {
+        if (disposed || denied) return;
+        provider.disconnect();
+        // With no network the socket's close event can be very late, and until it arrives
+        // connect() does nothing. Close it now, as the provider does for a dead connection.
+        provider.configuration.websocketProvider.onClose({
+          event: new CloseEvent('close', { code: 4408, reason: 'offline' }),
+        });
+        provider.onClose();
+        setStatus((current) => (current === 'denied' ? current : 'offline'));
+      };
+      const goOnline = () => {
+        if (disposed || denied) return;
+        void provider.connect();
+      };
+      window.addEventListener('offline', goOffline);
+      window.addEventListener('online', goOnline);
+
       setSession({ doc, provider, awareness, undoManager, user: localUser });
       schedule();
 
       dispose = async () => {
+        window.removeEventListener('offline', goOffline);
+        window.removeEventListener('online', goOnline);
         undoManager.destroy();
         objectsMap.unobserveDeep(schedule);
         if (frame) cancelAnimationFrame(frame);

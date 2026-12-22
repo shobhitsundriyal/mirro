@@ -1,14 +1,17 @@
 // A small router: four screens do not need a routing library.
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useSyncExternalStore } from 'react';
 
+function subscribe(onChange: () => void): () => void {
+  window.addEventListener('popstate', onChange);
+  return () => window.removeEventListener('popstate', onChange);
+}
+
+const getHref = () => window.location.href;
+
+// useSyncExternalStore re-reads the URL after subscribing, so a navigation made before then
+// (a child's effect, say) is not lost.
 export function usePathname(): { pathname: string; search: URLSearchParams } {
-  const [location, setLocation] = useState(() => window.location.href);
-  useEffect(() => {
-    const onChange = () => setLocation(window.location.href);
-    window.addEventListener('popstate', onChange);
-    return () => window.removeEventListener('popstate', onChange);
-  }, []);
-  const url = new URL(location);
+  const url = new URL(useSyncExternalStore(subscribe, getHref));
   return { pathname: url.pathname, search: url.searchParams };
 }
 
@@ -18,7 +21,10 @@ export function navigate(path: string, { replace = false } = {}): void {
   window.dispatchEvent(new PopStateEvent('popstate'));
 }
 
-/** A link that navigates in-app, so the page does not reload. */
-export function useNavigate(): (path: string, options?: { replace?: boolean }) => void {
-  return useCallback((path, options) => navigate(path, options), []);
+/** Redirects from an effect, because navigating during render is not allowed. */
+export function Redirect({ to }: { to: string }) {
+  useEffect(() => {
+    navigate(to, { replace: true });
+  }, [to]);
+  return null;
 }

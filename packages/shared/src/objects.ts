@@ -1,6 +1,14 @@
 import { z } from 'zod';
 
-export const OBJECT_TYPES = ['sticky', 'rect', 'ellipse', 'text', 'frame', 'connector'] as const;
+export const OBJECT_TYPES = [
+  'sticky',
+  'rect',
+  'ellipse',
+  'text',
+  'frame',
+  'connector',
+  'draw',
+] as const;
 
 export const objectTypeSchema = z.enum(OBJECT_TYPES);
 export type ObjectType = z.infer<typeof objectTypeSchema>;
@@ -13,6 +21,8 @@ export const OBJECT_VARIANTS = {
   text: ['default', 'heading', 'body'],
   frame: ['default'],
   connector: ['default', 'straight', 'elbow'],
+  // A freehand stroke; the variant is its width.
+  draw: ['default', 'thin', 'thick', 'marker'],
 } as const satisfies Record<ObjectType, readonly string[]>;
 
 export const variantSchema = z.enum([
@@ -34,6 +44,9 @@ export const connectorEndSchema = z.object({
   anchor: anchorSchema,
 });
 export type ConnectorEnd = z.infer<typeof connectorEndSchema>;
+
+/** Flat x,y pairs, each 0..1 of the object's w and h, so a resize only changes w and h. */
+const pointsSchema = z.array(z.number().min(0).max(1)).max(4000);
 
 // No `.default()` in here: these fields are reused for partial updates, where an
 // injected default would overwrite a value the caller never sent.
@@ -58,6 +71,7 @@ export interface TypedFields {
   variant?: string | undefined;
   from?: ConnectorEnd | null | undefined;
   to?: ConnectorEnd | null | undefined;
+  points?: number[] | undefined;
 }
 
 /** The rules that depend on an object's type. */
@@ -69,6 +83,12 @@ export function typeRuleIssues(type: ObjectType, fields: TypedFields) {
   if (type !== 'connector') {
     for (const end of ['from', 'to'] as const) {
       if (fields[end]) issues.push({ path: [end], message: 'Only connectors have endpoints' });
+    }
+  }
+  if (fields.points !== undefined) {
+    if (type !== 'draw') issues.push({ path: ['points'], message: 'Only drawings have points' });
+    else if (fields.points.length % 2 !== 0) {
+      issues.push({ path: ['points'], message: 'Points come in x,y pairs' });
     }
   }
   return issues;
@@ -85,6 +105,8 @@ export const boardObjectSchema = z
     id: z.string().min(1),
     type: objectTypeSchema,
     ...mutableFields,
+    // Optional: objects stored before drawings existed have no such field.
+    points: pointsSchema.optional(),
     createdBy: z.string().min(1),
     /** Epoch milliseconds. */
     createdAt: z.number().int().nonnegative(),
@@ -108,6 +130,8 @@ export const createObjectInputSchema = z
     parentId: mutableFields.parentId.optional(),
     from: mutableFields.from.optional(),
     to: mutableFields.to.optional(),
+    // Not in the update schema: a stroke's shape never changes.
+    points: pointsSchema.optional(),
   })
   .superRefine(checkTypeRules);
 export type CreateObjectInput = z.infer<typeof createObjectInputSchema>;

@@ -52,12 +52,16 @@ export const workspaceRoutes: FastifyPluginAsyncZod<RouteContext> = async (
           ),
         )
         .where(or(eq(workspaces.ownerId, request.userId), isNotNull(workspaceMembers.userId)))
-        .orderBy(asc(workspaces.createdAt));
-      return rows.map(({ id, name, ownerId, role }) => ({
+        .orderBy(asc(workspaces.createdAt), asc(workspaces.id));
+      // Only a workspace the caller owns can be the default. Invites never are.
+      const defaultId = rows.find((row) => row.ownerId === request.userId)?.id;
+      const list = rows.map(({ id, name, ownerId, role }) => ({
         id,
         name,
         role: ownerId === request.userId ? ('owner' as const) : role!,
+        isDefault: id === defaultId,
       }));
+      return [...list.filter((w) => w.isDefault), ...list.filter((w) => !w.isDefault)];
     },
   );
 
@@ -76,7 +80,8 @@ export const workspaceRoutes: FastifyPluginAsyncZod<RouteContext> = async (
           .values({ workspaceId: workspace!.id, userId: request.userId, role: 'owner' });
         return workspace!.id;
       });
-      return reply.code(201).send({ id, name, role: 'owner' });
+      // Signup already made the default workspace, so a new one never is.
+      return reply.code(201).send({ id, name, role: 'owner', isDefault: false });
     },
   );
 

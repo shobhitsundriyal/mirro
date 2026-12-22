@@ -1,43 +1,85 @@
 // The board canvas: a Konva stage with three layers (objects, tools, presence). Pan and zoom
 // are applied to the stage directly, not through React state, so a pan does not re-render shapes.
 import type { BoardObject } from '@mirro/shared';
-import type Konva from 'konva';
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
-import { Arrow, Group, Layer, Rect, Shape, Stage, Text, Transformer } from 'react-konva';
+import Konva from 'konva';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type Dispatch,
+  type SetStateAction,
+} from 'react';
+import { Arrow, Group, Layer, Line, Rect, Shape, Stage, Text, Transformer } from 'react-konva';
 import type { Anchor } from '@mirro/shared';
 
 import {
   anchorPoint,
   boxOf,
+  centreOf,
   connectorPoints,
   containsPoint,
   intersects,
   nearestAnchor,
   normalizeRect,
+  normalizeStroke,
   pointsBox,
+  simplifyStroke,
   type Box,
   type Point,
 } from './geometry';
-import { ConnectorNode, ObjectNode, OutlineRect } from './shapes';
+import { useTheme } from '../theme';
+import { PALETTES, penColor } from './palette';
+import { asLine, ConnectorNode, ObjectNode, OutlineRect, penStyle, scaleHandle } from './shapes';
 import type { Peer } from './presence';
-import { createConnector, createShape, moveObjects, updateFields, type Move } from './ops';
+import {
+  createConnector,
+  createShape,
+  createStroke,
+  frameAt,
+  movingSet,
+  moveObjects,
+  resizeObjects,
+  type Move,
+} from './ops';
+import { textLayout } from './text-layout';
+import { TextEditor } from './TextEditor';
 import type { BoardSession } from './useBoardSession';
 
-export type Tool = 'select' | 'sticky' | 'rect' | 'ellipse' | 'text' | 'frame' | 'connector';
+export type Tool =
+  'select' | 'sticky' | 'rect' | 'ellipse' | 'text' | 'frame' | 'connector' | 'draw';
+type ShapeTool = 'sticky' | 'rect' | 'ellipse' | 'text' | 'frame';
+
+export interface Pen {
+  color: string;
+  variant: 'default' | 'thin' | 'thick' | 'marker';
+}
+
+/** The pen stroke being drawn. It lives outside React state, to keep pointer moves cheap. */
+interface Stroke {
+  pointerId: number;
+  /** Flat x,y pairs in board coordinates. */
+  points: number[];
+  pen: Pen;
+  listeners: AbortController;
+}
+
+const MAX_STROKE_POINTS = 2000;
 
 const CREATION_TOOLS = new Set<Tool>(['sticky', 'rect', 'ellipse', 'text', 'frame']);
 const MIN_ZOOM = 0.1;
 const MAX_ZOOM = 4;
 const CURSOR_INTERVAL_MS = 33; // about 30 Hz
 
+// Only the left button drags objects; the middle button pans.
+Konva.dragButtons = [0];
+
 export interface Pending {
   objectId: string;
   anchor: Anchor;
-}
-
-interface EditorState {
-  id: string;
-  box: Box;
 }
 
 interface DragState {
@@ -49,17 +91,24 @@ interface DragState {
   start: Map<string, Point>;
 }
 
+/** A press inside a selected frame, which becomes a drag of it once the pointer moves. */
+interface FramePress {
+  id: string;
+  event: PointerEvent;
+}
+
 export interface CanvasProps {
   session: BoardSession;
   objects: BoardObject[];
   peers: Peer[];
   editable: boolean;
   tool: Tool;
+  pen: Pen;
   onToolDone: () => void;
   selection: string[];
   onSelectionChange: (ids: string[]) => void;
   editingId: string | null;
-  onEditingChange: (id: string | null) => void;
+  onEditingChange: Dispatch<SetStateAction<string | null>>;
   pending: Pending | null;
   onPendingChange: (pending: Pending | null) => void;
 }
@@ -71,6 +120,7 @@ export function Canvas(props: CanvasProps) {
     peers,
     editable,
     tool,
+    pen,
     onToolDone,
     selection,
     onSelectionChange,
@@ -81,22 +131,29 @@ export function Canvas(props: CanvasProps) {
   } = props;
   const { doc, awareness, undoManager } = session;
   const userId = session.user.id;
+  const palette = PALETTES[useTheme()];
 
   const containerRef = useRef<HTMLDivElement>(null);
   const stageRef = useRef<Konva.Stage>(null);
   const transformerRef = useRef<Konva.Transformer>(null);
+  const previewRef = useRef<Konva.Line>(null);
+  const strokeRef = useRef<Stroke | null>(null);
+  const editorRef = useRef<HTMLDivElement>(null);
+  const seenEditing = useRef<string | null>(null);
   const nodes = useRef(new Map<string, Konva.Node>());
   const dragRef = useRef<DragState | null>(null);
   const marqueeStart = useRef<Point | null>(null);
+  const framePress = useRef<FramePress | null>(null);
   const panRef = useRef<{ active: boolean }>({ active: false });
   const spaceHeld = useRef(false);
+  // The same as state, for what has to re-render: dragging, the transformer and the cursor.
+  const [spaceDown, setSpaceDown] = useState(false);
   const cursorSentAt = useRef(0);
   const selectionRef = useRef(selection);
 
   const [size, setSize] = useState({ width: 0, height: 0 });
   const [marquee, setMarquee] = useState<Box | null>(null);
   const [pointer, setPointer] = useState<Point | null>(null);
-  const [editor, setEditor] = useState<EditorState | null>(null);
 
   useEffect(() => {
     selectionRef.current = selection;
@@ -121,22 +178,36 @@ export function Canvas(props: CanvasProps) {
     const isTyping = (target: EventTarget | null) =>
       target instanceof HTMLElement &&
       (target.isContentEditable || ['INPUT', 'TEXTAREA'].includes(target.tagName));
+    const hold = (held: boolean) => {
+      spaceHeld.current = held;
+      setSpaceDown(held);
+    };
     const down = (event: KeyboardEvent) => {
       if (event.code === 'Space' && !isTyping(event.target)) {
         event.preventDefault();
-        spaceHeld.current = true;
+        hold(true);
       }
     };
     const up = (event: KeyboardEvent) => {
-      if (event.code === 'Space') spaceHeld.current = false;
+      if (event.code === 'Space') hold(false);
     };
+    // The keyup goes elsewhere if the window loses focus while space is down.
+    const release = () => hold(false);
     window.addEventListener('keydown', down);
     window.addEventListener('keyup', up);
+    window.addEventListener('blur', release);
     return () => {
       window.removeEventListener('keydown', down);
       window.removeEventListener('keyup', up);
+      window.removeEventListener('blur', release);
     };
   }, []);
+
+  // A grip can vanish from under the pointer, which then never leaves it.
+  useEffect(() => {
+    const container = stageRef.current?.container();
+    if (container) container.style.cursor = '';
+  }, [activeTool, spaceDown]);
 
   // The awareness selection follows the local selection.
   useEffect(() => {
@@ -164,10 +235,29 @@ export function Canvas(props: CanvasProps) {
     return result;
   }, [objects, boxes]);
 
-  const register = useCallback((id: string, node: Konva.Node | null) => {
-    if (node) nodes.current.set(id, node);
-    else nodes.current.delete(id);
+  /** Lays the text editor over its object, following pan, zoom and rotation. */
+  const placeEditor = useCallback(() => {
+    const element = editorRef.current;
+    const node = element && nodes.current.get(element.dataset.objectId ?? '');
+    if (!element || !node) return;
+    element.style.transform = `matrix(${node.getAbsoluteTransform().getMatrix().join(',')})`;
+    element.style.opacity = '1';
   }, []);
+
+  useLayoutEffect(placeEditor);
+
+  const register = useCallback(
+    (id: string, node: Konva.Node | null) => {
+      if (!node) {
+        nodes.current.delete(id);
+        return;
+      }
+      nodes.current.set(id, node);
+      // react-konva commits after the DOM does, so a new or moved node is placed from here.
+      if (editorRef.current?.dataset.objectId === id) placeEditor();
+    },
+    [placeEditor],
+  );
 
   // The transformer follows the selection (shapes only; connectors are not resized).
   useEffect(() => {
@@ -183,19 +273,19 @@ export function Canvas(props: CanvasProps) {
     transformer.getLayer()?.batchDraw();
   }, [selection, objects, editable, byId]);
 
-  /** Opens the text editor over an object. Enter and double-click both come through here. */
+  // A new object reaches `objects` a frame after it is created, so a missing one is only closed
+  // once it has been seen: it was deleted, here or by someone else.
+  useEffect(() => {
+    if (editingId && byId.has(editingId) && editable) seenEditing.current = editingId;
+    else if (editingId && (seenEditing.current === editingId || !editable)) onEditingChange(null);
+  }, [editingId, byId, editable, onEditingChange]);
+
+  /** Opens the text editor on an object. Enter and double-click both come through here. */
   const openEditor = useCallback(
     (id: string) => {
-      const node = nodes.current.get(id);
-      if (!node) return;
-      const rect = node.getClientRect();
-      setEditor({
-        id,
-        box: { x: rect.x, y: rect.y, w: Math.max(rect.width, 160), h: Math.max(rect.height, 48) },
-      });
-      onEditingChange(id);
+      if (byId.get(id)?.type !== 'draw') onEditingChange(id);
     },
-    [onEditingChange],
+    [byId, onEditingChange],
   );
 
   // Enter edits the single selected object, as double-click does.
@@ -206,18 +296,88 @@ export function Canvas(props: CanvasProps) {
       if (
         event.key !== 'Enter' ||
         editingId ||
-        (target instanceof HTMLElement && ['INPUT', 'TEXTAREA'].includes(target.tagName))
+        // On a button or a link, Enter presses it.
+        (target instanceof HTMLElement &&
+          ['INPUT', 'TEXTAREA', 'SELECT', 'BUTTON', 'A'].includes(target.tagName))
       ) {
         return;
       }
       const current = selectionRef.current;
       if (current.length !== 1) return;
+      // Also keeps this Enter out of the textarea that is about to take focus.
       event.preventDefault();
       openEditor(current[0]!);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [editable, editingId, openEditor]);
+
+  // ---- pen --------------------------------------------------------------------------------
+
+  const dropStroke = useCallback(() => {
+    strokeRef.current?.listeners.abort();
+    strokeRef.current = null;
+    previewRef.current?.visible(false);
+    previewRef.current?.getLayer()?.batchDraw();
+  }, []);
+
+  // A change of tool, losing edit rights included, abandons a stroke in progress.
+  useEffect(() => dropStroke, [activeTool, dropStroke]);
+
+  function extendStroke(event: PointerEvent): void {
+    const stroke = strokeRef.current;
+    const stage = stageRef.current;
+    if (!stroke || !stage || event.pointerId !== stroke.pointerId) return;
+    const bounds = stage.container().getBoundingClientRect();
+    const x = (event.clientX - bounds.left - stage.x()) / stage.scaleX();
+    const y = (event.clientY - bounds.top - stage.y()) / stage.scaleY();
+    const [lastX = Infinity, lastY = Infinity] = stroke.points.slice(-2);
+    if (Math.hypot(x - lastX, y - lastY) * stage.scaleX() < 0.5) return;
+    stroke.points.push(x, y);
+    previewRef.current?.points(asLine(stroke.points));
+  }
+
+  function finishStroke(): void {
+    const stroke = strokeRef.current;
+    const stage = stageRef.current;
+    if (!stroke || !stage) return;
+    dropStroke();
+    let epsilon = 0.75 / stage.scaleX();
+    let points = simplifyStroke(stroke.points, epsilon);
+    while (points.length > MAX_STROKE_POINTS * 2) {
+      epsilon *= 1.5;
+      points = simplifyStroke(stroke.points, epsilon);
+    }
+    undoManager.stopCapturing();
+    createStroke(doc, normalizeStroke(points), stroke.pen, userId);
+    undoManager.stopCapturing();
+  }
+
+  function startStroke(event: PointerEvent): void {
+    // A second finger or pen is ignored. The same pointer again means its release was missed.
+    if (strokeRef.current) {
+      if (strokeRef.current.pointerId !== event.pointerId) return;
+      finishStroke();
+    }
+    const listeners = new AbortController();
+    const { signal } = listeners;
+    strokeRef.current = { pointerId: event.pointerId, points: [], pen, listeners };
+    previewRef.current?.setAttrs({
+      ...penStyle(pen.variant, penColor(pen.color, palette)),
+      points: [],
+      visible: true,
+    });
+    extendStroke(event);
+    // On the window, so that leaving the canvas or releasing outside it still counts.
+    window.addEventListener('pointermove', extendStroke, { signal });
+    const end = (up: PointerEvent) => {
+      if (up.pointerId === strokeRef.current?.pointerId) finishStroke();
+    };
+    window.addEventListener('pointerup', end, { signal });
+    window.addEventListener('pointercancel', end, { signal });
+    // The release is never reported if the window loses focus first.
+    window.addEventListener('blur', finishStroke, { signal });
+  }
 
   function worldPointer(): Point | null {
     return stageRef.current?.getRelativePointerPosition() ?? null;
@@ -232,26 +392,85 @@ export function Canvas(props: CanvasProps) {
 
   function createAt(point: Point, kind: Tool): void {
     if (!CREATION_TOOLS.has(kind)) return;
-    const id = createShape(doc, kind as Exclude<Tool, 'select' | 'connector'>, point, userId);
+    undoManager.stopCapturing();
+    const id = createShape(doc, kind as ShapeTool, point, userId);
+    undoManager.stopCapturing();
     onSelectionChange([id]);
     onToolDone();
+    // Notes and text are made to be written on straight away.
+    if (kind === 'sticky' || kind === 'text') onEditingChange(id);
   }
 
   // ---- stage events -----------------------------------------------------------------------
 
+  /** The selected frame whose inside is under the pointer, the topmost if there are several. */
+  function selectedFrameAt(position: Point): BoardObject | undefined {
+    return objects.findLast((object) => {
+      if (object.type !== 'frame' || !selectionRef.current.includes(object.id)) return false;
+      const node = nodes.current.get(object.id);
+      if (!node?.draggable()) return false;
+      // In the frame's own coordinates, so that rotation is taken care of.
+      const local = node.getAbsoluteTransform().copy().invert().point(position);
+      return containsPoint({ x: 0, y: 0, w: object.w, h: object.h }, local);
+    });
+  }
+
+  /** Starts Konva's own drag on the pressed frame, so the usual drag code takes over. */
+  function dragPressedFrame(event: Konva.KonvaEventObject<PointerEvent>): void {
+    const press = framePress.current;
+    const stage = stageRef.current;
+    if (!press || !stage) return;
+    if (!(event.evt.buttons & 1)) {
+      framePress.current = null; // released outside the canvas
+      return;
+    }
+    const moved = Math.max(
+      Math.abs(event.evt.clientX - press.event.clientX),
+      Math.abs(event.evt.clientY - press.event.clientY),
+    );
+    if (moved < Konva.dragDistance) return;
+    framePress.current = null;
+    // The drag is measured from where the button went down, not from here.
+    stage.setPointersPositions(press.event);
+    nodes.current.get(press.id)?.startDrag(event);
+    stage.setPointersPositions(event.evt);
+  }
+
   function onStagePointerDown(event: Konva.KonvaEventObject<PointerEvent>): void {
     const stage = event.target.getStage();
-    if (!stage || event.target !== stage) return;
+    if (!stage) return;
+    dragRef.current = null; // left over if the dragged object was deleted mid-drag
+    framePress.current = null;
+    // Panning starts anywhere, over objects too.
+    if (spaceHeld.current || event.evt.button === 1) {
+      // Keeps focus where it is, so a pan does not close the text editor.
+      event.evt.preventDefault();
+      panRef.current = { active: true };
+      return;
+    }
+    if (activeTool === 'draw') {
+      if (event.evt.button !== 0) return;
+      event.evt.preventDefault();
+      onEditingChange(null);
+      startStroke(event.evt);
+      return;
+    }
+    if (event.target !== stage) return;
     const point = worldPointer();
     if (!point) return;
 
     onEditingChange(null);
 
-    if (spaceHeld.current || event.evt.button === 1) {
-      panRef.current = { active: true };
-      return;
-    }
     if (activeTool === 'select') {
+      const position = stage.getPointerPosition();
+      const frame =
+        event.evt.button === 0 && !event.evt.shiftKey && position
+          ? selectedFrameAt(position)
+          : undefined;
+      if (frame) {
+        framePress.current = { id: frame.id, event: event.evt };
+        return;
+      }
       if (!event.evt.shiftKey) onSelectionChange([]);
       marqueeStart.current = point;
       setMarquee({ x: point.x, y: point.y, w: 0, h: 0 });
@@ -272,8 +491,10 @@ export function Canvas(props: CanvasProps) {
         x: stage.x() + event.evt.movementX,
         y: stage.y() + event.evt.movementY,
       });
+      placeEditor();
       return;
     }
+    dragPressedFrame(event);
     const point = worldPointer();
     if (!point) return;
     sendCursor(point);
@@ -286,6 +507,12 @@ export function Canvas(props: CanvasProps) {
 
   function onStagePointerUp(event: Konva.KonvaEventObject<PointerEvent>): void {
     panRef.current = { active: false };
+    // Never moved, so it was a click on empty space.
+    if (framePress.current) {
+      framePress.current = null;
+      onSelectionChange([]);
+      return;
+    }
     const start = marqueeStart.current;
     marqueeStart.current = null;
     setMarquee(null);
@@ -310,30 +537,44 @@ export function Canvas(props: CanvasProps) {
     onSelectionChange(merged);
   }
 
-  function onWheel(event: Konva.KonvaEventObject<WheelEvent>): void {
-    event.evt.preventDefault();
-    const stage = stageRef.current;
-    const pointerAt = stage?.getPointerPosition();
-    if (!stage || !pointerAt) return;
+  const onWheel = useCallback(
+    (event: WheelEvent) => {
+      event.preventDefault();
+      const stage = stageRef.current;
+      const pointerAt = stage?.getPointerPosition();
+      if (!stage || !pointerAt) return;
 
-    if (event.evt.ctrlKey || event.evt.metaKey) {
-      // Pinch on a trackpad arrives as ctrl+wheel. Zoom keeps the point under the cursor fixed.
-      const oldScale = stage.scaleX();
-      const origin = {
-        x: (pointerAt.x - stage.x()) / oldScale,
-        y: (pointerAt.y - stage.y()) / oldScale,
-      };
-      const next = Math.min(
-        MAX_ZOOM,
-        Math.max(MIN_ZOOM, oldScale * Math.exp(-event.evt.deltaY * 0.01)),
-      );
-      stage.scale({ x: next, y: next });
-      stage.position({ x: pointerAt.x - origin.x * next, y: pointerAt.y - origin.y * next });
-    } else {
-      stage.position({ x: stage.x() - event.evt.deltaX, y: stage.y() - event.evt.deltaY });
-    }
-    stage.batchDraw();
-  }
+      if (event.ctrlKey || event.metaKey) {
+        // Pinch on a trackpad arrives as ctrl+wheel. Zoom keeps the point under the cursor fixed.
+        const oldScale = stage.scaleX();
+        const origin = {
+          x: (pointerAt.x - stage.x()) / oldScale,
+          y: (pointerAt.y - stage.y()) / oldScale,
+        };
+        const next = Math.min(
+          MAX_ZOOM,
+          Math.max(MIN_ZOOM, oldScale * Math.exp(-event.deltaY * 0.01)),
+        );
+        stage.scale({ x: next, y: next });
+        stage.position({ x: pointerAt.x - origin.x * next, y: pointerAt.y - origin.y * next });
+        for (const node of nodes.current.values()) scaleHandle(node);
+      } else {
+        stage.position({ x: stage.x() - event.deltaX, y: stage.y() - event.deltaY });
+      }
+      stage.batchDraw();
+      placeEditor();
+    },
+    [placeEditor],
+  );
+
+  const onEditorWheel = useCallback(
+    (event: WheelEvent) => {
+      // The stage has not seen this event, so it is told where the pointer is.
+      stageRef.current?.setPointersPositions(event);
+      onWheel(event);
+    },
+    [onWheel],
+  );
 
   // ---- object events ----------------------------------------------------------------------
 
@@ -341,8 +582,10 @@ export function Canvas(props: CanvasProps) {
     event: Konva.KonvaEventObject<PointerEvent>,
     object: BoardObject,
   ): void {
-    if (spaceHeld.current) return; // let the stage pan
+    if (spaceHeld.current || event.evt.button === 1) return; // let the stage pan
+    if (activeTool === 'draw') return; // the stage draws, over objects too
     event.cancelBubble = true;
+    dragRef.current = null;
     const point = worldPointer();
     if (!point) return;
 
@@ -385,21 +628,9 @@ export function Canvas(props: CanvasProps) {
   }
 
   function onObjectDoubleClick(object: BoardObject): void {
-    if (!editable) return;
+    if (!editable || spaceHeld.current || activeTool === 'draw') return;
     onSelectionChange([object.id]);
     openEditor(object.id);
-  }
-
-  /** Every object that moves with the grabbed ones: a frame carries its children. */
-  function movingSet(grabbed: string[]): string[] {
-    const result = new Set(grabbed);
-    for (const id of grabbed) {
-      if (byId.get(id)?.type !== 'frame') continue;
-      for (const object of objects) {
-        if (object.parentId === id) result.add(object.id);
-      }
-    }
-    return [...result];
   }
 
   function onObjectDragStart(event: Konva.KonvaEventObject<DragEvent>, object: BoardObject): void {
@@ -407,11 +638,14 @@ export function Canvas(props: CanvasProps) {
       event.target.stopDrag();
       return;
     }
+    // The transformer drags every selected node, so each one fires these events. The first
+    // node leads and carries the rest.
+    if (dragRef.current) return;
     const current = selectionRef.current;
     const direct = current.includes(object.id) ? current : [object.id];
     if (!current.includes(object.id)) onSelectionChange([object.id]);
 
-    const moving = movingSet(direct);
+    const moving = movingSet(objects, direct);
     const start = new Map<string, Point>();
     for (const id of moving) {
       const node = nodes.current.get(id);
@@ -454,25 +688,28 @@ export function Canvas(props: CanvasProps) {
 
   function onObjectDragEnd(_event: Konva.KonvaEventObject<DragEvent>, object: BoardObject): void {
     const drag = dragRef.current;
-    dragRef.current = null;
     if (!drag || drag.leaderId !== object.id) return;
+    dragRef.current = null;
+    const leader = nodes.current.get(object.id);
+    const origin = drag.start.get(object.id);
+    if (!leader || !origin) return;
+    const dx = leader.x() - origin.x;
+    const dy = leader.y() - origin.y;
 
     const moves: Move[] = [];
-    for (const id of drag.moving) {
-      const node = nodes.current.get(id);
-      if (node) moves.push({ id, x: node.x(), y: node.y() });
+    for (const [id, start] of drag.start) {
+      if (byId.has(id)) moves.push({ id, x: start.x + dx, y: start.y + dy });
     }
 
     // A dropped shape joins the frame under its centre, or leaves the frame it was in.
-    const frames = objects
-      .filter((candidate) => candidate.type === 'frame' && !drag.moving.includes(candidate.id))
-      .reverse();
+    const still = objects.filter((candidate) => !drag.moving.includes(candidate.id));
     for (const id of drag.direct) {
       const move = moves.find((candidate) => candidate.id === id);
       const current = byId.get(id);
       if (!move || !current || current.type === 'frame' || current.type === 'connector') continue;
-      const centre = { x: move.x + current.w / 2, y: move.y + current.h / 2 };
-      const frame = frames.find((candidate) => containsPoint(boxOf(candidate), centre));
+      // Its frame moved with it, so it is still inside.
+      if (current.parentId && drag.moving.includes(current.parentId)) continue;
+      const frame = frameAt(still, centreOf({ ...current, x: move.x, y: move.y }));
       const parentId = frame?.id ?? null;
       if (parentId !== current.parentId) move.parentId = parentId;
     }
@@ -485,7 +722,7 @@ export function Canvas(props: CanvasProps) {
   function onTransformEnd(): void {
     const transformer = transformerRef.current;
     if (!transformer) return;
-    undoManager.stopCapturing();
+    const patches = [];
     for (const node of transformer.nodes()) {
       const object = byId.get(node.id());
       if (!object || object.type === 'connector') continue;
@@ -493,31 +730,45 @@ export function Canvas(props: CanvasProps) {
       const scaleY = node.scaleY();
       node.scaleX(1);
       node.scaleY(1);
-      updateFields(doc, object.id, {
-        x: node.x(),
-        y: node.y(),
-        w: Math.max(10, object.w * scaleX),
-        h: Math.max(10, object.h * scaleY),
-        rotation: node.rotation(),
+      scaleHandle(node);
+      // A drawing may be flat, as a straight line is.
+      const least = object.type === 'draw' ? 1 : 10;
+      patches.push({
+        id: object.id,
+        patch: {
+          x: node.x(),
+          y: node.y(),
+          w: Math.max(least, object.w * scaleX),
+          h: Math.max(least, object.h * scaleY),
+          rotation: node.rotation(),
+        },
       });
     }
+    undoManager.stopCapturing();
+    resizeObjects(doc, patches);
     undoManager.stopCapturing();
   }
 
   // ---- render -----------------------------------------------------------------------------
 
-  const draggable = editable && activeTool === 'select';
+  const draggable = editable && activeTool === 'select' && !spaceDown;
   const selected = new Set(selection);
-  const frames = objects.filter((object) => object.type === 'frame');
-  const connectors = objects.filter((object) => object.type === 'connector');
-  const shapes = objects.filter((object) => object.type !== 'frame' && object.type !== 'connector');
+  // Frames lie beneath everything; the rest, connectors included, stack in z order.
+  const layered = [
+    ...objects.filter((object) => object.type === 'frame'),
+    ...objects.filter((object) => object.type !== 'frame'),
+  ];
+  const editing = editable && editingId ? byId.get(editingId) : undefined;
+  const editorLayout = editing && textLayout(editing, palette, connectorShapes.get(editing.id));
 
   const cursorStyle: CSSProperties = {
-    cursor: activeTool === 'select' ? 'default' : 'crosshair',
+    cursor: spaceDown ? 'grab' : activeTool === 'select' ? 'default' : 'crosshair',
     width: '100%',
     height: '100%',
     position: 'relative',
     overflow: 'hidden',
+    // A finger draws rather than scrolls.
+    touchAction: activeTool === 'draw' ? 'none' : undefined,
   };
 
   const pendingStart = pending
@@ -536,76 +787,78 @@ export function Canvas(props: CanvasProps) {
           onPointerUp={onStagePointerUp}
           onPointerLeave={() => setPointer(null)}
           onMouseLeave={() => sendCursor(null)}
-          onWheel={onWheel}
+          onWheel={(event) => onWheel(event.evt)}
           onContextMenu={(event) => event.evt.preventDefault()}
         >
           <Layer>
-            {frames.map((object) => (
-              <ObjectNode
-                key={object.id}
-                object={object}
-                selected={selected.has(object.id)}
-                draggable={draggable}
-                register={register}
-                onPointerDown={onObjectPointerDown}
-                onDoubleClick={onObjectDoubleClick}
-                onDragStart={onObjectDragStart}
-                onDragMove={onObjectDragMove}
-                onDragEnd={onObjectDragEnd}
-              />
-            ))}
-            {connectors.map((object) => {
-              const points = connectorShapes.get(object.id);
-              if (!points) return null; // dangling: one end was deleted
+            {layered.map((object) => {
+              if (object.type === 'connector') {
+                const points = connectorShapes.get(object.id);
+                if (!points) return null; // dangling: one end was deleted
+                return (
+                  <ConnectorNode
+                    key={object.id}
+                    object={object}
+                    points={points}
+                    selected={selected.has(object.id)}
+                    editing={editing?.id === object.id}
+                    palette={palette}
+                    register={register}
+                    onPointerDown={onObjectPointerDown}
+                    onDoubleClick={onObjectDoubleClick}
+                  />
+                );
+              }
               return (
-                <ConnectorNode
+                <ObjectNode
                   key={object.id}
                   object={object}
-                  points={points}
                   selected={selected.has(object.id)}
+                  editing={editing?.id === object.id}
+                  palette={palette}
+                  showHandle={editable && activeTool === 'select'}
+                  draggable={draggable}
                   register={register}
                   onPointerDown={onObjectPointerDown}
                   onDoubleClick={onObjectDoubleClick}
+                  onDragStart={onObjectDragStart}
+                  onDragMove={onObjectDragMove}
+                  onDragEnd={onObjectDragEnd}
                 />
               );
             })}
-            {shapes.map((object) => (
-              <ObjectNode
-                key={object.id}
-                object={object}
-                selected={selected.has(object.id)}
-                draggable={draggable}
-                register={register}
-                onPointerDown={onObjectPointerDown}
-                onDoubleClick={onObjectDoubleClick}
-                onDragStart={onObjectDragStart}
-                onDragMove={onObjectDragMove}
-                onDragEnd={onObjectDragEnd}
-              />
-            ))}
           </Layer>
 
           <Layer>
             <Transformer
               ref={transformerRef}
-              rotateEnabled
+              // While typing, the border stays but the handles go.
+              rotateEnabled={!editing}
+              resizeEnabled={!editing}
+              listening={!spaceDown && activeTool !== 'draw'}
               keepRatio={false}
-              borderStroke="#2563eb"
-              anchorStroke="#2563eb"
-              anchorFill="#ffffff"
+              borderStroke={palette.accent}
+              anchorStroke={palette.accent}
+              anchorFill={palette.handleFill}
+              // No shrinking below 10, but a flat drawing may already be thinner.
               boundBoxFunc={(oldBox, newBox) =>
-                newBox.width < 10 || newBox.height < 10 ? oldBox : newBox
+                (newBox.width < 10 && newBox.width < oldBox.width) ||
+                (newBox.height < 10 && newBox.height < oldBox.height)
+                  ? oldBox
+                  : newBox
               }
               onTransformEnd={onTransformEnd}
             />
+            {/* The stroke in progress, drawn directly through its ref. */}
+            <Line ref={previewRef} visible={false} listening={false} />
             {marquee && (
               <Rect
                 x={marquee.x}
                 y={marquee.y}
                 width={marquee.w}
                 height={marquee.h}
-                fill="rgba(37, 99, 235, 0.08)"
-                stroke="#2563eb"
+                fill={palette.accentWash}
+                stroke={palette.accent}
                 strokeWidth={1}
                 dash={[4, 4]}
                 listening={false}
@@ -614,8 +867,8 @@ export function Canvas(props: CanvasProps) {
             {pendingStart && pointer && (
               <Arrow
                 points={[pendingStart.x, pendingStart.y, pointer.x, pointer.y]}
-                stroke="#2563eb"
-                fill="#2563eb"
+                stroke={palette.accent}
+                fill={palette.accent}
                 dash={[6, 4]}
                 pointerLength={8}
                 pointerWidth={7}
@@ -646,7 +899,7 @@ export function Canvas(props: CanvasProps) {
                     <Group x={peer.cursor.x} y={peer.cursor.y}>
                       <Shape
                         fill={peer.color}
-                        stroke="#ffffff"
+                        stroke={palette.cursorOutline}
                         strokeWidth={1}
                         sceneFunc={(ctx, shape) => {
                           ctx.beginPath();
@@ -674,7 +927,7 @@ export function Canvas(props: CanvasProps) {
                         y={17}
                         text={peer.name}
                         fontSize={12}
-                        fill="#ffffff"
+                        fill={palette.onPeerColor}
                         fontFamily="system-ui, sans-serif"
                       />
                     </Group>
@@ -685,37 +938,16 @@ export function Canvas(props: CanvasProps) {
         </Stage>
       )}
 
-      {editingId && editor?.id === editingId && byId.get(editingId) && (
-        <textarea
-          key={editingId}
-          autoFocus
-          defaultValue={byId.get(editingId)?.text ?? ''}
-          onChange={(event) => updateFields(doc, editingId, { text: event.target.value })}
-          onKeyDown={(event) => {
-            if (
-              event.key === 'Escape' ||
-              ((event.metaKey || event.ctrlKey) && event.key === 'Enter')
-            ) {
-              onEditingChange(null);
-            }
-          }}
-          onBlur={() => onEditingChange(null)}
-          style={{
-            position: 'absolute',
-            left: editor.box.x,
-            top: editor.box.y,
-            width: editor.box.w,
-            height: editor.box.h,
-            boxSizing: 'border-box',
-            padding: 10,
-            font: '16px system-ui, sans-serif',
-            color: '#1f2937',
-            background: 'rgba(255, 255, 255, 0.95)',
-            border: '2px solid #2563eb',
-            borderRadius: 4,
-            resize: 'none',
-            outline: 'none',
-          }}
+      {editing && editorLayout && (
+        <TextEditor
+          key={editing.id}
+          doc={doc}
+          id={editing.id}
+          layout={editorLayout}
+          wrapperRef={editorRef}
+          onWheel={onEditorWheel}
+          // Only its own editing: a click may already have opened the next one.
+          onClose={() => onEditingChange((current) => (current === editing.id ? null : current))}
         />
       )}
     </div>

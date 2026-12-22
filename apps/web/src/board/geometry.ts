@@ -140,3 +140,66 @@ export function fitFontSize(
   }
   return min;
 }
+
+/** The centre of an object, which turns about its top-left corner. */
+export function centreOf({
+  x,
+  y,
+  w,
+  h,
+  rotation,
+}: Pick<BoardObject, 'x' | 'y' | 'w' | 'h' | 'rotation'>): Point {
+  const angle = (rotation * Math.PI) / 180;
+  const cos = Math.cos(angle);
+  const sin = Math.sin(angle);
+  return { x: x + (w * cos - h * sin) / 2, y: y + (w * sin + h * cos) / 2 };
+}
+
+function distanceToSegment(p: Point, a: Point, b: Point): number {
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const length = dx * dx + dy * dy;
+  const t = length ? Math.min(1, Math.max(0, ((p.x - a.x) * dx + (p.y - a.y) * dy) / length)) : 0;
+  return Math.hypot(p.x - a.x - t * dx, p.y - a.y - t * dy);
+}
+
+/**
+ * Ramer-Douglas-Peucker on a flat x,y list: drops points that lie within `epsilon` of the line
+ * through their neighbours. A stack, not recursion, since a stroke can be very long.
+ */
+export function simplifyStroke(points: readonly number[], epsilon: number): number[] {
+  const count = points.length / 2;
+  if (count <= 2) return [...points];
+  const at = (i: number) => ({ x: points[i * 2]!, y: points[i * 2 + 1]! });
+  const keep = new Set([0, count - 1]);
+  const spans: [number, number][] = [[0, count - 1]];
+  while (spans.length > 0) {
+    const [first, last] = spans.pop()!;
+    let worst = 0;
+    let index = 0;
+    for (let i = first + 1; i < last; i++) {
+      const distance = distanceToSegment(at(i), at(first), at(last));
+      if (distance > worst) {
+        worst = distance;
+        index = i;
+      }
+    }
+    if (worst > epsilon) {
+      keep.add(index);
+      spans.push([first, index], [index, last]);
+    }
+  }
+  return [...keep].sort((a, b) => a - b).flatMap((i) => [points[i * 2]!, points[i * 2 + 1]!]);
+}
+
+/** A stroke in world coordinates as a box plus points relative to it, each 0..1. */
+export function normalizeStroke(points: readonly number[]): Box & { points: number[] } {
+  const { x: minX, y: minY, w: width, h: height } = pointsBox([...points]);
+  const w = Math.max(width, 1);
+  const h = Math.max(height, 1);
+  // A dot or a straight line sits in the middle of its padded box.
+  const x = minX - (w - width) / 2;
+  const y = minY - (h - height) / 2;
+  const ratio = (value: number) => Math.round(Math.min(1, Math.max(0, value)) * 1e4) / 1e4;
+  return { x, y, w, h, points: points.map((v, i) => ratio(i % 2 ? (v - y) / h : (v - x) / w)) };
+}

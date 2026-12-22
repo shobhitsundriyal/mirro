@@ -178,7 +178,7 @@ ai_jobs(id, board_id, kind, status, progress, input jsonb, result jsonb, request
 
 ## 5. Canvas (M2) — our own Konva shapes
 
-All shapes are our own React components on top of Konva primitives. The API's 6 `type`s stay as they are. Extra looks come from a `variant` field, which text-to-diagram uses heavily.
+All shapes are our own React components on top of Konva primitives. The object `type`s are those below. Extra looks come from a `variant` field, which text-to-diagram uses heavily.
 
 | type | variants / details |
 |---|---|
@@ -188,8 +188,9 @@ All shapes are our own React components on top of Konva primitives. The API's 6 
 | `text` | free text, heading or body size |
 | `frame` | titled container. Children (by `parentId`) move with it. Used for clusters and templates |
 | `connector` | straight or elbow, arrowheads, sticks to the anchors of its shapes and follows them as they move, optional label |
+| `draw` | freehand pen stroke: thin, default, thick or marker width; points stored relative to its box |
 
-**Interactions**: infinite pan (space+drag, trackpad) and zoom-to-cursor. Click, shift-click and marquee select. A Konva `Transformer` handles move and resize. Also: duplicate, delete, copy/paste, keyboard nudge, double-click to edit text (HTML textarea overlay bound to Y.Text), and toolbar plus shortcuts (V, S, R, O, T, F, C).
+**Interactions**: infinite pan (space+drag, trackpad) and zoom-to-cursor. Click, shift-click and marquee select. A Konva `Transformer` handles move and resize. Also: duplicate, delete, copy/paste, keyboard nudge, double-click to edit text (HTML textarea overlay bound to Y.Text), and toolbar plus shortcuts (V, S, R, O, T, F, C, P for the pen), and `]` / `[` to bring forward or send backward (with Shift: to front or back). A frame also has a grip beside its top-left corner to move it by. Light and dark mode (following the system until chosen) cover the whole app; the theme is per viewer and never stored on the board.
 
 **Undo/redo per user**: one `Y.UndoManager` per client with `trackedOrigins = {localOrigin}`. Only *your own* edits are undone, never a teammate's. A drag is grouped into one undo step with `captureTimeout` and an explicit `stopCapturing()`.
 

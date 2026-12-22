@@ -2,27 +2,117 @@
 // primitives. Variants that Konva has no primitive for are drawn with a custom scene function.
 import type { BoardObject } from '@mirro/shared';
 import type Konva from 'konva';
-import { Arrow, Ellipse, Group, Rect, Shape, Text } from 'react-konva';
+import { Arrow, Circle, Ellipse, Group, Line, Rect, Shape, Text } from 'react-konva';
 
-import { fitFontSize, type Point } from './geometry';
-
-export const STICKY_COLORS: Record<string, string> = {
-  default: '#fde68a',
-  pink: '#fbcfe8',
-  orange: '#fed7aa',
-  green: '#bbf7d0',
-  blue: '#bfdbfe',
-  purple: '#ddd6fe',
-};
-
-const INK = '#1f2937';
-const STROKE = '#334155';
-const SELECTED = '#2563eb';
+import { penColor, type Palette } from './palette';
+import { stickyFill } from './sticky';
+import { LINE_HEIGHT, textLayout, TEXT_FONT, type TextLayout } from './text-layout';
 
 type Context = Konva.Context;
 type ShapeNode = Konva.Shape;
 
+/** Line width per variant of a drawing. */
+export const PEN_WIDTHS: Record<string, number> = { thin: 2, default: 4, thick: 8, marker: 18 };
+
+/** How a stroke of this variant and colour is drawn: the finished object and the live preview. */
+export function penStyle(variant: string, color: string) {
+  const width = PEN_WIDTHS[variant] ?? PEN_WIDTHS.default!;
+  return {
+    stroke: color,
+    strokeWidth: width,
+    opacity: variant === 'marker' ? 0.45 : 1,
+    hitStrokeWidth: Math.max(14, width),
+    lineCap: 'round' as const,
+    lineJoin: 'round' as const,
+    tension: 0.3,
+  };
+}
+
+/** A zero-length line is not painted, so a dot is a very short one. */
+export const asLine = (points: number[]) =>
+  points.length === 2 ? [points[0]!, points[1]!, points[0]! + 0.01, points[1]!] : points;
+
 export type Register = (id: string, node: Konva.Node | null) => void;
+
+/** The grip's size and gap from the frame, in screen pixels. */
+const GRIP = 24;
+const GRIP_GAP = 12;
+
+/** Keeps a frame's grip one size on screen, whatever the zoom or a resize in progress. */
+export function scaleHandle(node: Konva.Node): void {
+  const handle = (node as Konva.Group).findOne?.('.frame-handle');
+  if (!handle) return;
+  const zoom = node.getStage()?.scaleX() ?? 1;
+  handle.scale({ x: 1 / (zoom * node.scaleX()), y: 1 / (zoom * node.scaleY()) });
+}
+
+/**
+ * The box the transformer resizes: the object's own w by h, without what is drawn outside it
+ * (a frame's title and grip, an actor's label), so that a dragged corner follows the pointer.
+ */
+function boundsRect(
+  this: Konva.Group,
+  config: { skipTransform?: boolean; relativeTo?: Konva.Container } = {},
+) {
+  const body = this.findOne('.bounds');
+  const w = body?.width() ?? 0;
+  const h = body?.height() ?? 0;
+  if (config.skipTransform) return { x: 0, y: 0, width: w, height: h };
+  const transform = this.getAbsoluteTransform(config.relativeTo);
+  const corners = [
+    { x: 0, y: 0 },
+    { x: w, y: 0 },
+    { x: w, y: h },
+    { x: 0, y: h },
+  ].map((corner) => transform.point(corner));
+  const xs = corners.map((corner) => corner.x);
+  const ys = corners.map((corner) => corner.y);
+  const x = Math.min(...xs);
+  const y = Math.min(...ys);
+  return { x, y, width: Math.max(...xs) - x, height: Math.max(...ys) - y };
+}
+
+/** A button left of a frame's top corner, to move the frame by. Its drag is the frame's. */
+function FrameHandle({ palette }: { palette: Palette }) {
+  const setCursor = (node: Konva.Node, cursor: string) => {
+    const container = node.getStage()?.container();
+    if (container) container.style.cursor = cursor;
+  };
+  return (
+    <Group
+      name="frame-handle"
+      onMouseEnter={(event) => setCursor(event.target, 'grab')}
+      onMouseLeave={(event) => setCursor(event.target, '')}
+      onPointerDown={(event) => {
+        if (event.evt.button !== 0) return;
+        const node = event.target;
+        setCursor(node, 'grabbing');
+        // On the window: the release may come from anywhere.
+        window.addEventListener('pointerup', () => setCursor(node, 'grab'), { once: true });
+      }}
+    >
+      <Rect
+        x={-GRIP - GRIP_GAP}
+        width={GRIP}
+        height={GRIP}
+        fill={palette.gripFill}
+        stroke={palette.gripBorder}
+        strokeWidth={1}
+        cornerRadius={6}
+      />
+      {[0, 1, 2, 3, 4, 5].map((dot) => (
+        <Circle
+          key={dot}
+          x={-GRIP - GRIP_GAP + 9 + (dot % 2) * 6}
+          y={6 + Math.floor(dot / 2) * 6}
+          radius={1.75}
+          fill={palette.gripDot}
+          listening={false}
+        />
+      ))}
+    </Group>
+  );
+}
 
 export interface PointerHandlers {
   onPointerDown: (event: Konva.KonvaEventObject<PointerEvent>, object: BoardObject) => void;
@@ -38,6 +128,11 @@ interface NodeProps extends PointerHandlers {
   /** Draggable and editable: false for viewers and for the connect and create tools. */
   draggable: boolean;
   register: Register;
+  /** The text editor is open over this object, so its own text is not painted. */
+  editing: boolean;
+  palette: Palette;
+  /** Frames only: whether the grip is shown. */
+  showHandle: boolean;
 }
 
 function sceneShape(draw: (ctx: Context, shape: ShapeNode) => void) {
@@ -132,8 +227,54 @@ const shapeDrawers = {
     }),
 };
 
-function labelFor(object: BoardObject) {
-  return object.text;
+function Label({
+  text,
+  layout,
+  editing,
+  listening = false,
+  hitTextOnly = false,
+}: {
+  text: string;
+  layout: TextLayout;
+  editing: boolean;
+  listening?: boolean;
+  /** Only the words catch the pointer, not the whole box. */
+  hitTextOnly?: boolean;
+}) {
+  return (
+    <Text
+      x={layout.x}
+      y={layout.y}
+      width={layout.w}
+      height={layout.h}
+      padding={layout.padding}
+      align={layout.align}
+      verticalAlign={layout.vertical}
+      text={text}
+      fontSize={layout.fontSize}
+      fontStyle={layout.bold ? 'bold' : 'normal'}
+      fontFamily={TEXT_FONT}
+      lineHeight={LINE_HEIGHT}
+      fill={layout.color}
+      wrap={layout.singleLine ? 'none' : 'word'}
+      ellipsis={layout.singleLine}
+      // Not `visible`, which would shrink the selection border around a text object.
+      opacity={editing ? 0 : 1}
+      listening={listening}
+      hitFunc={
+        hitTextOnly
+          ? (ctx, shape) => {
+              const node = shape as Konva.Text;
+              const width = Math.min(node.width(), Math.max(40, node.getTextWidth()));
+              ctx.beginPath();
+              ctx.rect(0, 0, width, node.height());
+              ctx.closePath();
+              ctx.fillStrokeShape(shape);
+            }
+          : undefined
+      }
+    />
+  );
 }
 
 function StickyNode({
@@ -174,34 +315,32 @@ function StickyNode({
           ctx.fillStrokeShape(shape);
         }}
       />
-      <Text
-        width={w}
-        height={h}
-        padding={12}
-        text={labelFor(object)}
-        fontSize={fitFontSize(object.text, w, h)}
-        fontFamily="system-ui, sans-serif"
-        fill={INK}
-        wrap="word"
-        listening={false}
-      />
     </>
   );
 }
 
-function ObjectBody({ object }: { object: BoardObject }) {
+function ObjectBody({
+  object,
+  editing,
+  palette,
+}: {
+  object: BoardObject;
+  editing: boolean;
+  palette: Palette;
+}) {
   const { w, h, variant, text } = object;
-  const fill = object.fill ?? '#ffffff';
-  const stroke = object.stroke ?? STROKE;
+  const layout = textLayout(object, palette);
+  const words = layout && <Label text={text} layout={layout} editing={editing} />;
+  const fill = object.fill ?? palette.shapeFill;
+  const stroke = object.stroke ?? palette.stroke;
 
   switch (object.type) {
     case 'sticky':
       return (
-        <StickyNode
-          object={object}
-          fill={object.fill ?? STICKY_COLORS[variant] ?? STICKY_COLORS.default!}
-          stroke={object.stroke}
-        />
+        <>
+          <StickyNode object={object} fill={stickyFill(object)} stroke={object.stroke} />
+          {words}
+        </>
       );
 
     case 'rect': {
@@ -223,19 +362,7 @@ function ObjectBody({ object }: { object: BoardObject }) {
               strokeWidth={2}
               sceneFunc={draw}
             />
-            <Text
-              width={w}
-              height={h}
-              text={text}
-              align="center"
-              verticalAlign="middle"
-              padding={10}
-              fontSize={fitFontSize(text, w, h, 20, 10)}
-              fontFamily="system-ui, sans-serif"
-              fill={INK}
-              wrap="word"
-              listening={false}
-            />
+            {words}
           </>
         );
       }
@@ -249,19 +376,7 @@ function ObjectBody({ object }: { object: BoardObject }) {
             strokeWidth={2}
             cornerRadius={variant === 'rounded' ? 18 : 2}
           />
-          <Text
-            width={w}
-            height={h}
-            text={text}
-            align="center"
-            verticalAlign="middle"
-            padding={10}
-            fontSize={fitFontSize(text, w, h, 20, 10)}
-            fontFamily="system-ui, sans-serif"
-            fill={INK}
-            wrap="word"
-            listening={false}
-          />
+          {words}
         </>
       );
     }
@@ -269,14 +384,19 @@ function ObjectBody({ object }: { object: BoardObject }) {
     case 'ellipse': {
       if (variant === 'actor') {
         return (
-          <Shape
-            width={w}
-            height={h}
-            fill={fill}
-            stroke={stroke}
-            strokeWidth={2}
-            sceneFunc={shapeDrawers.actor(w, h)}
-          />
+          <>
+            <Shape
+              name="bounds"
+              width={w}
+              height={h}
+              fill={fill}
+              stroke={stroke}
+              strokeWidth={2}
+              sceneFunc={shapeDrawers.actor(w, h)}
+            />
+            {/* An empty label would still widen the selection border. */}
+            {text && words}
+          </>
         );
       }
       const radiusX = variant === 'circle' ? Math.min(w, h) / 2 : w / 2;
@@ -292,65 +412,39 @@ function ObjectBody({ object }: { object: BoardObject }) {
             stroke={stroke}
             strokeWidth={2}
           />
-          <Text
-            width={w}
-            height={h}
-            text={text}
-            align="center"
-            verticalAlign="middle"
-            padding={12}
-            fontSize={fitFontSize(text, w, h, 20, 10)}
-            fontFamily="system-ui, sans-serif"
-            fill={INK}
-            wrap="word"
-            listening={false}
-          />
+          {words}
         </>
       );
     }
 
-    case 'text': {
-      const size = variant === 'heading' ? 36 : variant === 'body' ? 16 : 22;
-      return (
-        <Text
-          width={w}
-          height={h}
-          text={text}
-          fontSize={size}
-          fontStyle={variant === 'heading' ? 'bold' : 'normal'}
-          fontFamily="system-ui, sans-serif"
-          fill={object.fill ?? INK}
-          wrap="word"
-        />
-      );
-    }
+    case 'text':
+      // The words are all there is to a text object, so they catch the pointer.
+      return <Label text={text} layout={layout!} editing={editing} listening />;
 
     case 'frame':
       return (
         <>
           <Rect
+            name="bounds"
             width={w}
             height={h}
-            stroke="#94a3b8"
+            stroke={palette.frameBorder}
             strokeWidth={2}
             dash={[10, 6]}
             fillEnabled={false}
             // Only the border catches the pointer, so the inside stays free for marquee selection.
             hitStrokeWidth={12}
           />
-          <Text
-            x={0}
-            y={-24}
-            width={w}
-            text={text}
-            fontSize={16}
-            fontStyle="bold"
-            fontFamily="system-ui, sans-serif"
-            fill="#475569"
-            listening={false}
-          />
+          <Label text={text} layout={layout!} editing={editing} listening hitTextOnly />
         </>
       );
+
+    case 'draw': {
+      const points = (object.points ?? []).map((value, i) => value * (i % 2 ? h : w));
+      return (
+        <Line points={asLine(points)} {...penStyle(variant, penColor(object.stroke, palette))} />
+      );
+    }
 
     case 'connector':
       return null;
@@ -363,16 +457,30 @@ export function ObjectNode({
   selected,
   draggable,
   register,
+  editing,
+  palette,
+  showHandle,
   onPointerDown,
   onDoubleClick,
   onDragStart,
   onDragMove,
   onDragEnd,
 }: NodeProps) {
+  const exactBounds =
+    object.type === 'frame' || (object.type === 'ellipse' && object.variant === 'actor');
   return (
     <Group
       id={object.id}
-      ref={(node) => register(object.id, node)}
+      ref={(node) => {
+        if (node) {
+          // Konva's transformer measures a node by calling this on it.
+          if (exactBounds) node.getClientRect = boundsRect;
+          else Reflect.deleteProperty(node, 'getClientRect');
+          scaleHandle(node);
+        }
+        register(object.id, node);
+      }}
+      onTransform={(event) => scaleHandle(event.currentTarget)}
       x={object.x}
       y={object.y}
       rotation={object.rotation}
@@ -384,7 +492,8 @@ export function ObjectNode({
       onDragEnd={(event) => onDragEnd(event, object)}
       name={selected ? 'selected' : undefined}
     >
-      <ObjectBody object={object} />
+      <ObjectBody object={object} editing={editing} palette={palette} />
+      {object.type === 'frame' && showHandle && <FrameHandle palette={palette} />}
     </Group>
   );
 }
@@ -394,6 +503,8 @@ interface ConnectorNodeProps {
   points: number[];
   selected: boolean;
   register: Register;
+  editing: boolean;
+  palette: Palette;
   onPointerDown: (event: Konva.KonvaEventObject<PointerEvent>, object: BoardObject) => void;
   onDoubleClick: (object: BoardObject) => void;
 }
@@ -404,14 +515,12 @@ export function ConnectorNode({
   points,
   selected,
   register,
+  editing,
+  palette,
   onPointerDown,
   onDoubleClick,
 }: ConnectorNodeProps) {
-  const color = selected ? SELECTED : STROKE;
-  const midpoint: Point = {
-    x: ((points[0] ?? 0) + (points[points.length - 2] ?? 0)) / 2,
-    y: ((points[1] ?? 0) + (points[points.length - 1] ?? 0)) / 2,
-  };
+  const color = selected ? palette.accent : palette.stroke;
   return (
     <>
       <Arrow
@@ -428,16 +537,7 @@ export function ConnectorNode({
         onDblClick={() => onDoubleClick(object)}
       />
       {object.text && (
-        <Text
-          x={midpoint.x - 70}
-          y={midpoint.y - 9}
-          width={140}
-          align="center"
-          text={object.text}
-          fontSize={14}
-          fill={INK}
-          listening={false}
-        />
+        <Label text={object.text} layout={textLayout(object, palette, points)!} editing={editing} />
       )}
     </>
   );
@@ -470,5 +570,3 @@ export function OutlineRect({
     />
   );
 }
-
-export { SELECTED };

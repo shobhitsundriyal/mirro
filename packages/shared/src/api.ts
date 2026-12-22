@@ -38,6 +38,8 @@ export const workspaceSchema = z.object({
   id: z.uuid(),
   name: z.string(),
   role: roleSchema,
+  // The workspace made at signup. Workspaces can't be deleted or change owner, so it is stable.
+  isDefault: z.boolean(),
 });
 export type Workspace = z.infer<typeof workspaceSchema>;
 

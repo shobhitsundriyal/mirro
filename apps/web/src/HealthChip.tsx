@@ -11,15 +11,15 @@ type HealthState =
 
 const chipStyle: CSSProperties = {
   position: 'fixed',
-  top: 12,
+  bottom: 12,
   right: 12,
   padding: '4px 10px',
   borderRadius: 999,
-  background: '#ffffff',
-  boxShadow: '0 1px 4px rgba(0, 0, 0, 0.15)',
+  background: 'var(--surface)',
+  boxShadow: 'var(--shadow-chip)',
   fontFamily: 'sans-serif',
   fontSize: 13,
-  color: '#374151',
+  color: 'var(--text-soft)',
 };
 
 export function HealthChip() {

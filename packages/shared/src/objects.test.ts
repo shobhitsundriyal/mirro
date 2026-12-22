@@ -48,3 +48,25 @@ describe('updateObjectInputSchema', () => {
     expect(updateObjectInputSchema.safeParse({ [key]: 'rect' }).success).toBe(false);
   });
 });
+
+describe('drawings', () => {
+  const draw = { ...base, type: 'draw' };
+
+  it('accepts points in pairs within 0..1', () => {
+    expect(accepts({ ...draw, points: [0, 0, 0.5, 1] })).toBe(true);
+    expect(accepts({ ...draw, variant: 'marker', points: [] })).toBe(true);
+    expect(accepts({ ...draw, points: Array<number>(4000).fill(0.5) })).toBe(true);
+  });
+
+  it.each([[[0, 0, 1]], [[0, 1.1]], [[-0.1, 0]], [[Number.NaN, 0]], [Array<number>(4002).fill(0)]])(
+    'rejects bad points',
+    (points) => {
+      expect(accepts({ ...draw, points })).toBe(false);
+    },
+  );
+
+  it('allows points on drawings only, and never in an update', () => {
+    expect(accepts({ ...base, points: [0, 0] })).toBe(false);
+    expect(updateObjectInputSchema.safeParse({ points: [0, 0] }).success).toBe(false);
+  });
+});

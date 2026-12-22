@@ -4,6 +4,7 @@ import { loginBodySchema, signupBodySchema } from '@mirro/shared';
 import { api, ApiError } from './api';
 import { navigate } from './router';
 import { saveSession } from './session';
+import { ThemeToggle } from './ThemeToggle';
 import { ui } from './ui';
 
 interface AuthScreenProps {
@@ -52,6 +53,7 @@ export function AuthScreen({ next }: AuthScreenProps) {
 
   return (
     <main style={ui.page}>
+      <ThemeToggle style={{ position: 'fixed', top: 12, right: 12 }} />
       <form onSubmit={submit} style={ui.card}>
         <h1 style={ui.heading}>Mirro</h1>
         <p style={ui.muted}>{mode === 'login' ? 'Sign in to your boards' : 'Create an account'}</p>
@@ -63,7 +65,7 @@ export function AuthScreen({ next }: AuthScreenProps) {
             autoComplete="email"
             value={email}
             onChange={(e) => setEmail(e.target.value)}
-            style={ui.input}
+            className="input"
           />
         </label>
 
@@ -74,7 +76,7 @@ export function AuthScreen({ next }: AuthScreenProps) {
               autoComplete="name"
               value={name}
               onChange={(e) => setName(e.target.value)}
-              style={ui.input}
+              className="input"
             />
           </label>
         )}
@@ -86,7 +88,7 @@ export function AuthScreen({ next }: AuthScreenProps) {
             autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
             value={password}
             onChange={(e) => setPassword(e.target.value)}
-            style={ui.input}
+            className="input"
           />
         </label>
 

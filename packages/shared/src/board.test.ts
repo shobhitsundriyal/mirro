@@ -7,6 +7,7 @@ import {
   getObjectsMap,
   InvalidObjectError,
   listObjects,
+  reorderObjects,
   updateObject,
 } from './board';
 import type { CreateObjectInput } from './objects';
@@ -115,5 +116,101 @@ describe('board helpers', () => {
 
     const top = createObject(a, input, meta);
     expect(listObjects(a).at(-1)?.id).toBe(top);
+  });
+});
+
+describe('points', () => {
+  it('stores them only when given, and still lists objects without them', () => {
+    const doc = new Y.Doc();
+    const points = [0, 0, 1, 1];
+    createObject(doc, { ...input, type: 'draw', points }, { ...meta, id: 'stroke' });
+    createObject(doc, input, { ...meta, id: 'old' });
+    expect(getObjectsMap(doc).get('old')?.has('points')).toBe(false);
+    const [stroke, old] = listObjects(doc);
+    expect(stroke?.points).toEqual(points);
+    expect(old?.id).toBe('old');
+  });
+});
+
+describe('reorderObjects', () => {
+  /** Boxes of 100 by 100 at the given x, created back to front. */
+  function board(...items: [string, number, string?, CreateObjectInput['type']?][]) {
+    const doc = new Y.Doc();
+    for (const [id, x, z, type] of items) {
+      createObject(doc, { ...input, type: type ?? 'rect', x, ...(z && { z }) }, { ...meta, id });
+    }
+    return doc;
+  }
+  const order = (doc: Y.Doc) =>
+    listObjects(doc)
+      .map((o) => o.id)
+      .join('');
+
+  it('sends to the front and back, keeping the relative order of the selection', () => {
+    const doc = board(['a', 0], ['b', 0], ['c', 0], ['d', 0]);
+    expect(reorderObjects(doc, ['c', 'a'], 'front', 'test')).toBe(true);
+    expect(order(doc)).toBe('bdac');
+    reorderObjects(doc, ['c', 'd'], 'back', 'test');
+    expect(order(doc)).toBe('dcba');
+  });
+
+  it('steps past the nearest overlapping object only', () => {
+    const doc = board(['a', 0], ['b', 500], ['c', 50], ['d', 60]);
+    reorderObjects(doc, ['a'], 'forward', 'test');
+    expect(order(doc)).toBe('bcad');
+    reorderObjects(doc, ['d'], 'backward', 'test');
+    expect(order(doc)).toBe('bcda');
+    expect(reorderObjects(doc, ['b'], 'forward', 'test')).toBe(false);
+  });
+
+  it('moves a multi-selection together', () => {
+    const doc = board(['a', 0], ['b', 0], ['c', 0], ['d', 0]);
+    reorderObjects(doc, ['a', 'b'], 'forward', 'test');
+    expect(order(doc)).toBe('cabd');
+    reorderObjects(doc, ['a', 'b'], 'backward', 'test');
+    expect(order(doc)).toBe('abcd');
+  });
+
+  it('treats a connector as overlapping everything', () => {
+    const doc = board(['a', 0], ['c', 900, undefined, 'connector']);
+    reorderObjects(doc, ['a'], 'forward', 'test');
+    expect(order(doc)).toBe('ca');
+  });
+
+  it('keeps frames in a stack of their own', () => {
+    const frame = 'frame' as const;
+    const doc = board(['f', 0, undefined, frame], ['a', 0], ['g', 0, undefined, frame], ['b', 0]);
+    const before = listObjects(doc).filter((o) => o.type !== 'frame');
+    reorderObjects(doc, ['f'], 'front', 'test');
+    const after = listObjects(doc);
+    expect(after.filter((o) => o.type === 'frame').map((o) => o.id)).toEqual(['g', 'f']);
+    expect(after.filter((o) => o.type !== 'frame')).toEqual(before);
+  });
+
+  it.each(['front', 'back', 'forward', 'backward'] as const)('handles equal z: %s', (way) => {
+    const doc = board(['a', 0, 'a1'], ['b', 0, 'a1'], ['c', 0, 'a1'], ['d', 0, 'a1']);
+    reorderObjects(doc, ['b'], way, 'test');
+    expect(order(doc)).toBe(
+      { front: 'acdb', back: 'bacd', forward: 'acbd', backward: 'bacd' }[way],
+    );
+  });
+
+  it('re-keys around invalid keys', () => {
+    const doc = board(['a', 0, '!'], ['b', 0, 'a1'], ['c', 0, '~~']);
+    reorderObjects(doc, ['a'], 'forward', 'test');
+    expect(order(doc)).toBe('bac');
+    reorderObjects(doc, ['c'], 'back', 'test');
+    expect(order(doc)).toBe('cba');
+  });
+
+  it('writes nothing when the order would not change', () => {
+    const doc = board(['a', 0], ['b', 0]);
+    let updates = 0;
+    doc.on('update', () => updates++);
+    expect(reorderObjects(doc, ['b'], 'front', 'test')).toBe(false);
+    expect(reorderObjects(doc, ['a'], 'back', 'test')).toBe(false);
+    expect(reorderObjects(doc, ['a', 'b'], 'forward', 'test')).toBe(false);
+    expect(reorderObjects(doc, [], 'front', 'test')).toBe(false);
+    expect(updates).toBe(0);
   });
 });

@@ -1,5 +1,5 @@
 // The only module that knows how a board is laid out inside its Y.Doc.
-import { generateKeyBetween } from 'fractional-indexing';
+import { generateKeyBetween, generateNKeysBetween } from 'fractional-indexing';
 import * as Y from 'yjs';
 import type { z } from 'zod';
 
@@ -84,6 +84,7 @@ export function createObject(
       parentId: data.parentId ?? null,
       from: data.from ?? null,
       to: data.to ?? null,
+      ...(data.points && { points: data.points }),
       createdBy,
       createdAt: Date.now(),
     });
@@ -183,4 +184,141 @@ export function listObjects(doc: Y.Doc): BoardObject[] {
     if (object) result.push(object);
   }
   return result.sort((a, b) => compare(a.z, b.z) || compare(a.id, b.id));
+}
+
+export type ReorderDirection = 'front' | 'forward' | 'backward' | 'back';
+
+/** The area an object covers, or null for a connector, whose path is not stored. */
+function boundsOf({ type, x, y, w, h, rotation }: BoardObject) {
+  if (type === 'connector') return null;
+  const angle = (rotation * Math.PI) / 180;
+  const cos = Math.cos(angle);
+  const sin = Math.sin(angle);
+  // Rotation is about the top-left corner.
+  const xs = [0, w * cos, -h * sin, w * cos - h * sin];
+  const ys = [0, w * sin, h * cos, w * sin + h * cos];
+  return {
+    left: x + Math.min(...xs),
+    right: x + Math.max(...xs),
+    top: y + Math.min(...ys),
+    bottom: y + Math.max(...ys),
+  };
+}
+
+function overlaps(a: BoardObject, b: BoardObject): boolean {
+  const p = boundsOf(a);
+  const q = boundsOf(b);
+  if (!p || !q) return true;
+  return p.left <= q.right && q.left <= p.right && p.top <= q.bottom && q.top <= p.bottom;
+}
+
+/** Moves the selection just past the next object above it that it overlaps. */
+function stepUp(stack: BoardObject[], selected: Set<string>): BoardObject[] {
+  const below: BoardObject[] = [];
+  for (const [index, object] of stack.entries()) {
+    if (selected.has(object.id)) below.push(object);
+    else if (below.some((other) => overlaps(other, object))) {
+      const passed = stack.slice(0, index + 1).filter((o) => !selected.has(o.id));
+      return [...passed, ...below, ...stack.slice(index + 1)];
+    }
+  }
+  return stack;
+}
+
+function arrange(
+  stack: BoardObject[],
+  selected: Set<string>,
+  direction: ReorderDirection,
+): BoardObject[] {
+  const chosen = stack.filter((object) => selected.has(object.id));
+  const others = stack.filter((object) => !selected.has(object.id));
+  switch (direction) {
+    case 'front':
+      return [...others, ...chosen];
+    case 'back':
+      return [...chosen, ...others];
+    case 'forward':
+      return stepUp(stack, selected);
+    case 'backward':
+      return stepUp([...stack].reverse(), selected).reverse();
+  }
+}
+
+/** `count` keys strictly between two others, or null if the pair leaves no room or is invalid. */
+function keysBetween(low: string | null, high: string | null, count: number): string[] | null {
+  try {
+    const keys = generateNKeysBetween(low, high, count);
+    const ordered = [low, ...keys, high].filter((key) => key !== null);
+    return ordered.every((key, i) => i === 0 || ordered[i - 1]! < key) ? keys : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * New z keys that put the stack in this order, rewriting as few as it can: the moved objects, and
+ * neighbours only where equal or invalid keys leave no room between them.
+ */
+function rekey(order: BoardObject[], moved: Set<string>): Map<string, string> {
+  const dirty = order.map((object) => moved.has(object.id));
+  const result = new Map<string, string>();
+  let start = 0;
+  while (start < order.length) {
+    if (!dirty[start]) {
+      start++;
+      continue;
+    }
+    let first = start;
+    let end = start + 1;
+    let keys: string[] | null = null;
+    while (!keys) {
+      while (end < order.length && dirty[end]) end++;
+      const low = order[first - 1];
+      const lowKey = low ? (result.get(low.id) ?? low.z) : null;
+      keys = keysBetween(lowKey, order[end]?.z ?? null, end - first);
+      if (keys) break;
+      // Widen the run, upwards first.
+      if (end < order.length) dirty[end] = true;
+      else {
+        first--;
+        dirty[first] = true;
+        while (first > 0 && dirty[first - 1]) first--;
+      }
+    }
+    keys.forEach((key, i) => result.set(order[first + i]!.id, key));
+    start = end;
+  }
+  return result;
+}
+
+/**
+ * Changes the stacking order of the given objects, which keep their order among themselves.
+ * Frames are always drawn beneath everything else, so they are a stack of their own.
+ * Returns false if nothing had to change.
+ */
+export function reorderObjects(
+  doc: Y.Doc,
+  ids: readonly string[],
+  direction: ReorderDirection,
+  origin: unknown,
+): boolean {
+  const selected = new Set(ids);
+  const all = listObjects(doc);
+  const changes = new Map<string, string>();
+
+  for (const stack of [
+    all.filter((object) => object.type === 'frame'),
+    all.filter((object) => object.type !== 'frame'),
+  ]) {
+    const order = arrange(stack, selected, direction);
+    if (order.every((object, i) => object === stack[i])) continue;
+    for (const [id, key] of rekey(order, selected)) changes.set(id, key);
+  }
+  if (changes.size === 0) return false;
+
+  const objects = getObjectsMap(doc);
+  doc.transact(() => {
+    for (const [id, key] of changes) objects.get(id)?.set('z', key);
+  }, origin);
+  return true;
 }

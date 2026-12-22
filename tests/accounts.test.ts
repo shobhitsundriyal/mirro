@@ -193,8 +193,63 @@ describe('workspaces and members', () => {
       token: owner.token,
     });
 
-    expect(created).toMatchObject({ name: 'Second', role: 'owner' });
+    expect(created).toMatchObject({ name: 'Second', role: 'owner', isDefault: false });
     expect(all).toHaveLength(2);
+  });
+
+  it('gives a new signup one default workspace that can hold boards', async () => {
+    const owner = await stack.createUser();
+
+    const all = await stack.ok(z.array(workspaceSchema), 'GET', '/workspaces', {
+      token: owner.token,
+    });
+    const board = await stack.request('POST', '/boards', {
+      token: owner.token,
+      body: { workspaceId: all[0]!.id, title: 'First board' },
+    });
+
+    expect(all).toHaveLength(1);
+    expect(all[0]).toMatchObject({ role: 'owner', isDefault: true });
+    expect(board.status).toBe(201);
+  });
+
+  // The invite is an owner role on an older workspace, the case most likely to take the default.
+  it('keeps the default on the caller own workspace when invited to an older one', async () => {
+    const inviter = await stack.createUser();
+    const invitee = await stack.createUser();
+    const olderId = await stack.workspaceOf(inviter);
+    await stack.ok(memberSchema, 'POST', `/workspaces/${olderId}/members`, {
+      token: inviter.token,
+      body: { email: invitee.email, role: 'owner' },
+    });
+
+    const all = await stack.ok(z.array(workspaceSchema), 'GET', '/workspaces', {
+      token: invitee.token,
+    });
+
+    expect(all.map((w) => w.id)).toHaveLength(2);
+    expect(all[0]).toMatchObject({ id: await stack.workspaceOf(invitee), isDefault: true });
+    expect(all.filter((w) => w.isDefault)).toHaveLength(1);
+    expect(all[1]).toMatchObject({ id: olderId, isDefault: false });
+  });
+
+  it('keeps the default when a second workspace is created', async () => {
+    const owner = await stack.createUser();
+    const before = await stack.ok(z.array(workspaceSchema), 'GET', '/workspaces', {
+      token: owner.token,
+    });
+
+    const created = await stack.ok(workspaceSchema, 'POST', '/workspaces', {
+      token: owner.token,
+      body: { name: 'Team' },
+    });
+    const after = await stack.ok(z.array(workspaceSchema), 'GET', '/workspaces', {
+      token: owner.token,
+    });
+
+    expect(created.isDefault).toBe(false);
+    expect(after[0]).toMatchObject({ id: before[0]!.id, isDefault: true });
+    expect(after.filter((w) => w.isDefault)).toHaveLength(1);
   });
 
   it('shows its boards to a workspace editor', async () => {

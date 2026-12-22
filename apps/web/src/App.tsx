@@ -4,7 +4,7 @@ import { api, ApiError } from './api';
 import { AuthScreen } from './AuthScreen';
 import { BoardList } from './BoardList';
 import { BoardPage } from './board/BoardPage';
-import { navigate, usePathname } from './router';
+import { navigate, Redirect, usePathname } from './router';
 import { getSession, subscribeSession } from './session';
 import { ui } from './ui';
 
@@ -18,10 +18,7 @@ function ShareLinkPage({ token }: { token: string }) {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!session) {
-      navigate(`/login?next=${encodeURIComponent(`/s/${token}`)}`, { replace: true });
-      return;
-    }
+    if (!session) return;
     let active = true;
     api
       .joinShareLink(token)
@@ -33,6 +30,8 @@ function ShareLinkPage({ token }: { token: string }) {
       active = false;
     };
   }, [session, token]);
+
+  if (!session) return <Redirect to={`/login?next=${encodeURIComponent(`/s/${token}`)}`} />;
 
   return (
     <Centered>
@@ -57,13 +56,9 @@ export function App() {
   const next = search.get('next');
   const safeNext = next && next.startsWith('/') && !next.startsWith('//') ? next : '/';
 
-  // A signed-in user who opens the login page goes straight on.
-  useEffect(() => {
-    if (session && pathname === '/login') navigate(safeNext, { replace: true });
-  }, [session, pathname, safeNext]);
-
   if (pathname === '/login') {
-    return session ? null : <AuthScreen next={safeNext} />;
+    // A signed-in user who opens the login page goes straight on.
+    return session ? <Redirect to={safeNext} /> : <AuthScreen next={safeNext} />;
   }
 
   const shareMatch = /^\/s\/([^/]+)$/.exec(pathname);
@@ -71,19 +66,13 @@ export function App() {
 
   const boardMatch = /^\/boards\/([0-9a-f-]{36})$/i.exec(pathname);
   if (boardMatch) {
-    if (!session) {
-      navigate(`/login?next=${encodeURIComponent(pathname)}`, { replace: true });
-      return null;
-    }
+    if (!session) return <Redirect to={`/login?next=${encodeURIComponent(pathname)}`} />;
     const boardId = boardMatch[1]!.toLowerCase();
     return <BoardPage key={boardId} boardId={boardId} />;
   }
 
   if (pathname === '/') {
-    if (!session) {
-      navigate('/login', { replace: true });
-      return null;
-    }
+    if (!session) return <Redirect to="/login" />;
     return <BoardList />;
   }
 
@@ -94,7 +83,7 @@ export function App() {
         <a
           href="/"
           onClick={(e) => (e.preventDefault(), navigate('/'))}
-          style={{ color: '#2563eb' }}
+          style={{ color: 'var(--accent)' }}
         >
           Go to your boards
         </a>
