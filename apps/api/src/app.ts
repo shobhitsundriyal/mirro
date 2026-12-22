@@ -32,6 +32,8 @@ export interface AppDeps {
   evalHooks: boolean;
   /** Signups and logins allowed per IP per minute. */
   authRateLimitMax?: number;
+  /** Set when one reverse proxy sits in front, to take the client IP from it. */
+  trustProxy?: boolean;
   logger?: FastifyServerOptions['logger'];
 }
 
@@ -79,6 +81,10 @@ export function buildApp(deps: AppDeps) {
   const app = Fastify({
     logger: withRedaction(deps.logger),
     routerOptions: { maxParamLength: 384 },
+    // The rate limits are per IP. Trusting only the nearest hop stops a client from choosing
+    // its own address with a forged X-Forwarded-For. Fastify ignores a numeric hop count,
+    // hence the function: hop 0 is the connecting peer, which is the proxy.
+    trustProxy: deps.trustProxy ? (_address: string, hop: number) => hop === 0 : false,
   });
 
   app.setValidatorCompiler(validatorCompiler);

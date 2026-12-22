@@ -19,6 +19,7 @@ import type { RouteContext } from './context.js';
 
 /** Not an argon2 hash, so no password can ever match it. */
 const NO_PASSWORD = '!';
+const SESSION_RATE_LIMIT_MAX = 120;
 
 // Object ids are Yjs map keys, not uuids.
 const objectParamsSchema = z.object({ id: z.uuid(), objectId: z.string().min(1).max(128) });
@@ -34,7 +35,12 @@ export const evalRoutes: FastifyPluginAsyncZod<RouteContext> = async (
     scope.removeAllContentTypeParsers();
     scope.addContentTypeParser('*', { parseAs: 'string' }, (_request, _body, done) => done(null));
 
-    const options = { schema: { response: { 201: evalSessionSchema } } };
+    // Each call creates users and a board. The other eval routes stay unlimited because
+    // graders send object requests in parallel.
+    const options = {
+      config: { rateLimit: { max: SESSION_RATE_LIMIT_MAX, timeWindow: '1 minute' } },
+      schema: { response: { 201: evalSessionSchema } },
+    };
     scope.withTypeProvider<ZodTypeProvider>().post('/eval/session', options, async (_, reply) => {
       const session = await db.transaction(async (tx) => {
         const ids = {} as Record<Role, string>;

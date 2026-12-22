@@ -1,0 +1,176 @@
+# Production stack for one server. Run through deploy/deploy.sh.
+# The project name differs from the dev one (`mirro`), so their volumes never collide.
+name: mirro-prod
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: 10m
+    max-file: '3'
+
+# api, sync, worker and migrate share one image. Only migrate builds it.
+x-server-image: &server-image mirro-prod-server
+
+# Only `web` publishes ports. Ports published by Docker bypass ufw, so never add them elsewhere.
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: mirro
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in deploy/.env}
+      POSTGRES_DB: mirro
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U mirro -d mirro']
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+    logging: *logging
+
+  redis:
+    image: redis:7-alpine
+    # BullMQ requires noeviction, otherwise Redis may drop job keys under memory pressure.
+    command: ['redis-server', '--maxmemory-policy', 'noeviction', '--appendonly', 'yes']
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+    logging: *logging
+
+  migrate:
+    image: *server-image
+    build:
+      context: ..
+      target: server
+    working_dir: /app/packages/db
+    command: ['node', '--import', 'tsx', 'src/migrate.ts']
+    environment:
+      DATABASE_URL: postgres://mirro:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in deploy/.env}@postgres:5432/mirro
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: 'no'
+    logging: *logging
+
+  api:
+    image: *server-image
+    pull_policy: never
+    working_dir: /app/apps/api
+    command: ['node', 'dist/index.js']
+    init: true
+    environment:
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      WEB_ORIGIN: https://${DOMAIN:?set DOMAIN in deploy/.env}
+      DATABASE_URL: postgres://mirro:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in deploy/.env}@postgres:5432/mirro
+      REDIS_URL: redis://redis:6379
+      JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in deploy/.env}
+      INTERNAL_SECRET: ${INTERNAL_SECRET:?set INTERNAL_SECRET in deploy/.env}
+      SYNC_INTERNAL_URL: http://sync:4001
+      EVAL_HOOKS: ${EVAL_HOOKS:-0}
+      # Caddy is the one proxy in front of the API.
+      TRUST_PROXY: '1'
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:4000/health').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    restart: unless-stopped
+    logging: *logging
+
+  # MUST stay a single instance: each board lives in this process's memory, so a second
+  # instance would hold a diverging copy. Do not scale it.
+  sync:
+    image: *server-image
+    pull_policy: never
+    working_dir: /app/apps/sync
+    command: ['node', 'dist/index.js']
+    init: true
+    # Time to write unsaved boards to Postgres on shutdown.
+    stop_grace_period: 30s
+    environment:
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      DATABASE_URL: postgres://mirro:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in deploy/.env}@postgres:5432/mirro
+      JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in deploy/.env}
+      INTERNAL_SECRET: ${INTERNAL_SECRET:?set INTERNAL_SECRET in deploy/.env}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:4001/health').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    restart: unless-stopped
+    logging: *logging
+
+  worker:
+    image: *server-image
+    pull_policy: never
+    working_dir: /app/apps/worker
+    command: ['node', 'dist/index.js']
+    init: true
+    environment:
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      REDIS_URL: redis://redis:6379
+    depends_on:
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+    logging: *logging
+
+  web:
+    build:
+      context: ..
+      target: web
+      args:
+        VITE_API_URL: https://${DOMAIN:?set DOMAIN in deploy/.env}
+        VITE_SYNC_URL: wss://${DOMAIN:?set DOMAIN in deploy/.env}/sync
+    environment:
+      DOMAIN: ${DOMAIN:?set DOMAIN in deploy/.env}
+    ports:
+      - '80:80'
+      - '443:443'
+      - '443:443/udp'
+    volumes:
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      api:
+        condition: service_healthy
+      sync:
+        condition: service_healthy
+    restart: unless-stopped
+    logging: *logging
+
+# Without IPv6 here, Docker's proxy hides IPv6 client addresses, and all those visitors would
+# share one rate-limit bucket.
+networks:
+  default:
+    enable_ipv6: true
+
+volumes:
+  postgres-data:
+  redis-data:
+  caddy-data:
+  caddy-config:

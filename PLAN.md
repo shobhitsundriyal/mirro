@@ -19,7 +19,7 @@ Goal: get every mandatory item (M1–M6) solid, then G1/G2, then all the bonus i
 | Queue / worker | BullMQ on Redis | ✅ |
 | Validation | Zod for all schema validation, always `safeParse`, never `parse` (see Coding conventions) | ✅ |
 | LLM provider | **TODO: decide at the start of Stage 4** (the worker hides it behind an `LLMProvider` interface) | ⏳ |
-| Deployment | **TODO: decide by the end of Stage 2** (local first; Fly.io or Railway are the likely picks) | ⏳ |
+| Deployment | One Hostinger KVM 2 VPS (2 vCPU, 8 GB). Docker Compose behind Caddy, on one domain (see section 14) | ✅ |
 
 ### Why this stack
 - **Yjs + Hocuspocus**: the most proven CRDT stack. It has awareness (cursors), `UndoManager`, IndexedDB offline storage and a Redis extension for the 2-instance bonus.
@@ -288,7 +288,7 @@ Enabled only when `EVAL_HOOKS=1`.
 | **S0** | Foundation | Monorepo (pnpm + Turborepo), docker-compose (Postgres + Redis), Drizzle schema and migrations, shared package, lint/typecheck, `pnpm dev` runs every service | One command starts all services locally |
 | **S1** | Backend core (M1 + CRDT backbone) | Auth (JWT), workspaces, boards, roles, share links. Hocuspocus with auth, read-only for commenter/viewer, persistence (updates + snapshots). Internal `/apply` endpoint. **Eval hooks** | `POST /api/eval/session` and object CRUD work. A Node Yjs client sees REST edits live. Viewer/commenter writes are rejected on both REST and WS |
 | **S2** | Canvas + realtime (M2, M3) | Pan/zoom, all 6 types and custom variants, select/move/resize, text editing, connectors, frames, per-user undo/redo. Cursors and presence, offline storage, reconnect | 6 browsers editing at once with no lost edits. An offline edit merges on reconnect. 20-client convergence test passes |
-| **S2.5** | First deploy | Pick the host, deploy every service, check that WebSockets work in production | The public URL works in 2 browsers. Deploying early avoids last-minute surprises |
+| **S2.5** | First deploy | Set up the Hostinger VPS, deploy every service with Docker Compose, check that WebSockets work in production | The public URL works in 2 browsers. Deploying early avoids last-minute surprises |
 | **S3** | History, performance, comments (M4, M5, G2) | Compaction, version history and restore, 2k-object performance (culling, layers), comments, mentions, notifications | A 2k board loads in under 2s and pans smoothly. Restore syncs live. A mention creates a notification |
 | **S4** | AI facilitator (M6) | **Pick the LLM.** BullMQ worker with progress: cluster, text→diagram, summary. AI edit history and undo for everyone | All 3 features land as CRDT edits, are seen by every browser, and can be undone by any editor |
 | **S5** | Production hardening | Playwright E2E (multi-browser, offline, AI), load test on the eval hooks, README and ARCHITECTURE.md, CI, redeploy | **Must be done by Dec 25.** Production passes the E2E suite. The repo is public |
@@ -303,7 +303,29 @@ Enabled only when `EVAL_HOOKS=1`.
 
 ## 13. Open TODOs
 - [ ] Choose the LLM provider and model for the AI worker (start of S4)
-- [ ] Choose the deployment host (S2.5)
+- [x] Choose the deployment host (S2.5): one Hostinger KVM 2 VPS
 - [x] Create the public GitHub repo (https://github.com/shobhitsundriyal/mirro)
 - [x] S2: when sync sends a `{type:'role'}` message, the web client must drop its local doc and resync. Otherwise edits made while read-only stay stuck, or get uploaded after a promotion
 - [ ] S2.5: set Fastify `trustProxy` for the chosen host. The login rate limit is per IP, so behind a proxy all users would share one bucket
+- [ ] S2.5: choose where the nightly Postgres backup is copied, outside Hostinger
+- [ ] S6: with two sync instances, the API's "access changed" and "close board" calls must reach both, and saving must be re-checked, because both would store the same edit
+- [ ] After grading: set `EVAL_HOOKS=0` in production
+
+---
+
+## 14. Deployment (S2.5)
+
+One machine runs everything. Only Caddy is reachable from the internet.
+
+| Path | Goes to |
+|---|---|
+| `/api/*`, `/health` | api |
+| `/sync` (WebSocket) | sync |
+| `/internal/*` | Nothing, answered with 404. api and worker call sync over the private Docker network |
+| Everything else | The built web app |
+
+- **Sync stays a single instance until S6.** Each board lives in that process's memory, so two unlinked copies would not see each other's edits. A deploy stops the old one before starting the new one; browsers reconnect and merge.
+- **S6 needs no second machine**: two sync containers on this server, linked by Redis pub/sub.
+- **Address**: `srv2299086.hstgr.cloud`, supplied by Hostinger.
+- **Possible later change**: host the web app on Vercel and keep everything else here. That needs the API and sync URLs set as Vercel build variables, and the Vercel address allowed in `WEB_ORIGIN`, which today comes from `DOMAIN`.
+- **Accepted risk**: if the server goes down, the whole app does.

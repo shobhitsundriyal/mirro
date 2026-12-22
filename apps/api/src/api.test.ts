@@ -193,6 +193,38 @@ describe('http hardening', () => {
     }
   });
 
+  const loginFrom = (app: ReturnType<typeof buildApp>, forwardedFor: string) =>
+    app.inject({
+      method: 'POST',
+      url: '/api/auth/login',
+      headers: { 'x-forwarded-for': forwardedFor },
+      payload: {},
+    });
+
+  it('limits each forwarded client separately behind a trusted proxy', async () => {
+    const app = makeApp({ authRateLimitMax: 1, trustProxy: true });
+    expect((await loginFrom(app, '203.0.113.1')).statusCode).toBe(400);
+    expect((await loginFrom(app, '203.0.113.2')).statusCode).toBe(400);
+    expect((await loginFrom(app, '203.0.113.1')).statusCode).toBe(429);
+    // Only the right-most entry, the one the proxy added, counts.
+    expect((await loginFrom(app, '198.51.100.9, 203.0.113.1')).statusCode).toBe(429);
+  });
+
+  it('ignores X-Forwarded-For without a trusted proxy', async () => {
+    const app = makeApp({ authRateLimitMax: 1 });
+    expect((await loginFrom(app, '203.0.113.1')).statusCode).toBe(400);
+    expect((await loginFrom(app, '203.0.113.2')).statusCode).toBe(429);
+  });
+
+  it('limits eval sessions to 120 a minute', async () => {
+    const ids = { owner: USER, editor: USER, commenter: USER, viewer: USER };
+    const db = { transaction: async () => ({ boardId: BOARD, ids }) } as unknown as Db;
+    const app = makeApp({ db });
+    const session = () => app.inject({ method: 'POST', url: '/api/eval/session' });
+    for (let i = 0; i < 120; i++) expect((await session()).statusCode).toBe(201);
+    expect((await session()).statusCode).toBe(429);
+  });
+
   it('keeps share-link tokens out of logged URLs', () => {
     expect(redactUrl('/api/share-links/abc_-1/join')).toBe('/api/share-links/[redacted]/join');
     expect(redactUrl('/api/boards/1/share-links/abc?x=1')).toBe(

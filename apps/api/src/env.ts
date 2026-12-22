@@ -23,6 +23,10 @@ export const env = loadEnv(
       .string()
       .optional()
       .transform((value) => value === '1'),
+    TRUST_PROXY: z
+      .string()
+      .optional()
+      .transform((value) => value === '1'),
   }),
 );
 

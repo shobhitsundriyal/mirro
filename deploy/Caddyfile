@@ -1,0 +1,58 @@
+(security_headers) {
+	# ">" applies after the upstream has answered and replaces its value, so the API's own
+	# helmet headers are overridden rather than duplicated.
+	header {
+		>X-Content-Type-Options nosniff
+		>Referrer-Policy strict-origin-when-cross-origin
+		>X-Frame-Options DENY
+		>Strict-Transport-Security "max-age=31536000"
+		-Server
+	}
+}
+
+{$DOMAIN} {
+	encode zstd gzip
+	import security_headers
+
+	# No trusted_proxies: Caddy then overwrites any X-Forwarded-For sent by a client,
+	# which the API's per-IP rate limits rely on.
+
+	@internal path /internal /internal/*
+	handle @internal {
+		respond 404
+	}
+
+	@api path /api/* /health
+	handle @api {
+		reverse_proxy api:4000
+	}
+
+	handle /sync {
+		reverse_proxy sync:4001
+	}
+
+	handle /assets/* {
+		root * /srv
+		# Only files that exist: a cached 404 would outlive the next deploy.
+		@found file
+		header @found Cache-Control "public, max-age=31536000, immutable"
+		file_server
+	}
+
+	handle {
+		root * /srv
+		# `route` keeps this order, so the header also covers the SPA fallback.
+		route {
+			try_files {path} /index.html
+			@index path /index.html
+			header @index Cache-Control no-cache
+			file_server
+		}
+	}
+
+	# Errors (a missing asset, an unreachable upstream) skip the headers set above.
+	handle_errors {
+		import security_headers
+		respond {err.status_code}
+	}
+}

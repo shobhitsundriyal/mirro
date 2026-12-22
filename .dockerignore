@@ -1,0 +1,10 @@
+.git
+**/node_modules
+**/dist
+**/.turbo
+# Vite would read any .env file it finds, and secrets must not end up in an image.
+**/.env*
+backups
+logs
+**/*.tsbuildinfo
+*.md

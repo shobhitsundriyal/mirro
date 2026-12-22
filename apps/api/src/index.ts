@@ -15,6 +15,7 @@ const app = buildApp({
   sync: createSyncClient({ url: env.SYNC_INTERNAL_URL, secret: env.INTERNAL_SECRET }),
   evalHooks: env.EVAL_HOOKS,
   corsOrigin: env.WEB_ORIGIN,
+  trustProxy: env.TRUST_PROXY,
   logger: isDev
     ? { level: env.LOG_LEVEL, transport: { target: 'pino-pretty' } }
     : { level: env.LOG_LEVEL },

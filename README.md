@@ -43,3 +43,53 @@ pnpm dev
 | `pnpm test`                         | Run tests                                             |
 | `pnpm test:integration`             | API + sync + Postgres tests; needs `pnpm infra:up`    |
 | `pnpm format` / `pnpm format:check` | Prettier write or check                               |
+
+## Deploying
+
+One Ubuntu server runs everything with Docker Compose, behind Caddy, on one domain. Images are built on the server from a git checkout. The server needs Git, Docker with the Compose plugin, and ports 80 and 443 (TCP, plus UDP 443) open.
+
+1. Point a DNS `A` record for the domain at the server. An `AAAA` record is fine too, with Docker 27 or newer: older versions hide IPv6 client addresses, which would put all those users in one rate-limit bucket.
+2. Clone and configure:
+
+   ```sh
+   git clone <repository-url> mirro && cd mirro
+   deploy/init-env.sh board.example.com
+   ```
+
+   This writes `deploy/.env` with fresh secrets. Keep a copy somewhere safe.
+
+3. Deploy, now and for every later release:
+
+   ```sh
+   deploy/deploy.sh
+   ```
+
+   It pulls, builds, backs up the database if one is running, and waits until the services are healthy. `--no-pull` deploys the checkout as it is.
+
+### Backups
+
+`deploy/backup.sh` writes a dump into `backups/` and deletes dumps older than 14 days. To run it nightly, add this line with `crontab -e`, adjusting the path:
+
+```
+0 3 * * * /root/mirro/deploy/backup.sh >>/var/log/mirro-backup.log 2>&1
+```
+
+The dumps live on the same server, so copy them elsewhere too.
+
+### Restoring
+
+This replaces the whole database. The site is down until the last command finishes.
+
+```sh
+c() { docker compose -f deploy/compose.yml --env-file deploy/.env "$@"; }
+c stop web api sync worker
+c exec -T postgres dropdb -U mirro --force mirro
+c exec -T postgres createdb -U mirro mirro
+c exec -T postgres pg_restore -U mirro -d mirro --exit-on-error --single-transaction \
+  < backups/mirro-YYYYMMDDTHHMMSSZ.dump
+deploy/deploy.sh --no-pull
+```
+
+### Turning the test hooks off
+
+`EVAL_HOOKS=1` exposes unauthenticated test routes for grading. Afterwards, set `EVAL_HOOKS=0` in `deploy/.env` and run `deploy/deploy.sh --no-pull`.
