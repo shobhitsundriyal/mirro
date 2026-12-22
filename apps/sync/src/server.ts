@@ -26,6 +26,7 @@ export interface SyncServerOptions {
   port?: number;
   debounceMs?: number;
   accessSweepMs?: number;
+  autoVersionIntervalMs?: number;
 }
 
 export interface ConnectionContext {
@@ -40,7 +41,7 @@ export function createSyncServer(options: SyncServerOptions) {
   const { db, logger, jwtSecret, internalSecret } = options;
   const debounce = options.debounceMs ?? 1000;
   const store = createBoardStore(db);
-  const persistence = new Persistence(store, logger);
+  const persistence = new Persistence(store, logger, options.autoVersionIntervalMs);
   let closing = false;
 
   const server = new Server({
@@ -195,18 +196,23 @@ export function createSyncServer(options: SyncServerOptions) {
     if (!(await store.exists(boardId))) throw boardNotFound();
   }
 
+  /** Commits what the document has buffered, or fails the request. */
+  async function save(document: Document): Promise<void> {
+    try {
+      await persistence.flush(document);
+    } catch {
+      throw new HttpError(503, 'unavailable', 'Could not save the change');
+    }
+    if (persistence.isDeleted(document)) throw boardNotFound();
+  }
+
   const service: InternalService = {
     apply: (boardId, { ops, origin }) =>
       tracked(async () => {
         await requireBoard(boardId);
         return withDocument(boardId, { origin }, async (document) => {
           const results = applyOps(document, ops, { source: 'local', context: { origin } });
-          try {
-            await persistence.flush(document);
-          } catch {
-            throw new HttpError(503, 'unavailable', 'Could not save the change');
-          }
-          if (persistence.isDeleted(document)) throw boardNotFound();
+          await save(document);
           return results;
         });
       }),
@@ -215,6 +221,34 @@ export function createSyncServer(options: SyncServerOptions) {
       tracked(async () => {
         await requireBoard(boardId);
         return withDocument(boardId, { origin: 'read' }, listObjects);
+      }),
+
+    saveVersion: (boardId, request) =>
+      tracked(async () => {
+        await requireBoard(boardId);
+        return withDocument(boardId, { origin: 'version' }, async (document) => {
+          await save(document);
+          const saved = await persistence.saveVersion(document, request).catch(() => {
+            throw new HttpError(503, 'unavailable', 'Could not save the version');
+          });
+          if (!saved) throw boardNotFound();
+          return { id: saved.id, createdAt: saved.createdAt.toISOString() };
+        });
+      }),
+
+    commentsChanged: (boardId, notifyUserIds) =>
+      tracked(async () => {
+        const notify = new Set(notifyUserIds.map((id) => id.toLowerCase()));
+        const comments = JSON.stringify({ type: 'comments' } satisfies StatelessMessage);
+        const notification = JSON.stringify({ type: 'notification' } satisfies StatelessMessage);
+        // Only loaded documents: a board nobody has open has nobody to tell.
+        for (const document of hocuspocus.documents.values()) {
+          for (const connection of document.getConnections()) {
+            const { userId } = connection.context as ConnectionContext;
+            if (document.name === boardId) connection.sendStateless(comments);
+            if (notify.has(userId)) connection.sendStateless(notification);
+          }
+        }
       }),
 
     accessChanged: (userId) => tracked(() => recheckAccess(userId)),

@@ -106,6 +106,98 @@ export const joinResponseSchema = z.object({
 });
 export type JoinResponse = z.infer<typeof joinResponseSchema>;
 
+export const versionSchema = z.object({
+  id: z.uuid(),
+  /** Null for automatic versions, as is createdBy. */
+  label: z.string().nullable(),
+  createdBy: z.object({ id: z.uuid(), name: z.string() }).nullable(),
+  createdAt: z.string(),
+});
+export type Version = z.infer<typeof versionSchema>;
+
+export const versionLabelSchema = z.string().trim().min(1).max(100);
+
+export const createVersionBodySchema = z.object({ label: versionLabelSchema });
+export type CreateVersionBody = z.infer<typeof createVersionBodySchema>;
+
+const authorSchema = z.object({ id: z.uuid(), name: z.string() });
+
+export const commentSchema = z.object({
+  id: z.uuid(),
+  boardId: z.uuid(),
+  /** The object it is pinned to, with x and y as the fallback. Replies carry no pin. */
+  objectId: z.string().nullable(),
+  x: z.number().nullable(),
+  y: z.number().nullable(),
+  /** Null for the comment that starts a thread. */
+  parentId: z.uuid().nullable(),
+  /** Null for AI comments and deleted users. */
+  author: authorSchema.nullable(),
+  isAi: z.boolean(),
+  body: z.string(),
+  resolved: z.boolean(),
+  mentions: z.array(authorSchema),
+  createdAt: z.string(),
+});
+export type Comment = z.infer<typeof commentSchema>;
+
+const newCommentFields = {
+  body: z.string().trim().min(1).max(2000),
+  /** Ids of the mentioned users. Those without access to the board are ignored. */
+  mentions: z.array(z.uuid()).max(20).optional(),
+};
+export const createThreadBodySchema = z.strictObject({
+  ...newCommentFields,
+  x: z.number(),
+  y: z.number(),
+  objectId: z.string().min(1).max(128).optional(),
+});
+export type CreateThreadBody = z.infer<typeof createThreadBodySchema>;
+
+export const createReplyBodySchema = z.strictObject({ ...newCommentFields, parentId: z.uuid() });
+export type CreateReplyBody = z.infer<typeof createReplyBodySchema>;
+
+/** Either a new thread or a reply. Strict, so that a mix of the two is rejected. */
+export const createCommentBodySchema = z.union([createThreadBodySchema, createReplyBodySchema]);
+export type CreateCommentBody = z.infer<typeof createCommentBodySchema>;
+
+export const updateCommentBodySchema = z.object({ resolved: z.boolean() });
+export type UpdateCommentBody = z.infer<typeof updateCommentBodySchema>;
+
+export const EXCERPT_MAX_LENGTH = 140;
+
+export const notificationPayloadSchema = z.object({
+  boardId: z.uuid(),
+  boardTitle: z.string(),
+  commentId: z.uuid(),
+  /** The id of the thread's first comment. */
+  threadId: z.uuid(),
+  authorName: z.string(),
+  excerpt: z.string().max(EXCERPT_MAX_LENGTH),
+});
+export type NotificationPayload = z.infer<typeof notificationPayloadSchema>;
+
+export const notificationSchema = z.object({
+  id: z.uuid(),
+  kind: z.literal('mention'),
+  payload: notificationPayloadSchema,
+  readAt: z.string().nullable(),
+  createdAt: z.string(),
+});
+export type Notification = z.infer<typeof notificationSchema>;
+
+export const notificationsResponseSchema = z.object({
+  notifications: z.array(notificationSchema),
+  unread: z.number().int().nonnegative(),
+});
+export type NotificationsResponse = z.infer<typeof notificationsResponseSchema>;
+
+/** No ids means all. Strict, so that a misspelt field does not mark everything. */
+export const markReadBodySchema = z.strictObject({
+  ids: z.array(z.uuid()).min(1).max(100).optional(),
+});
+export type MarkReadBody = z.infer<typeof markReadBodySchema>;
+
 export const evalSessionSchema = z.object({
   board_id: z.uuid(),
   owner_token: z.string().min(1),

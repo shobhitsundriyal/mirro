@@ -2,8 +2,10 @@
 // primitives. Variants that Konva has no primitive for are drawn with a custom scene function.
 import type { BoardObject } from '@mirro/shared';
 import type Konva from 'konva';
+import { memo } from 'react';
 import { Arrow, Circle, Ellipse, Group, Line, Rect, Shape, Text } from 'react-konva';
 
+import { applyDetail, LOD } from './lod';
 import { penColor, type Palette } from './palette';
 import { stickyFill } from './sticky';
 import { LINE_HEIGHT, textLayout, TEXT_FONT, type TextLayout } from './text-layout';
@@ -33,6 +35,9 @@ export const asLine = (points: number[]) =>
   points.length === 2 ? [points[0]!, points[1]!, points[0]! + 0.01, points[1]!] : points;
 
 export type Register = (id: string, node: Konva.Node | null) => void;
+
+/** Skips Konva's extra offscreen passes, which make no visible difference here. */
+const CHEAP = { perfectDrawEnabled: false, shadowForStrokeEnabled: false };
 
 /** The grip's size and gap from the frame, in screen pixels. */
 const GRIP = 24;
@@ -80,7 +85,9 @@ function FrameHandle({ palette }: { palette: Palette }) {
   };
   return (
     <Group
-      name="frame-handle"
+      // Hidden at low detail, where it would dwarf its frame.
+      name={`frame-handle ${LOD.full}`}
+      ref={applyDetail}
       onMouseEnter={(event) => setCursor(event.target, 'grab')}
       onMouseLeave={(event) => setCursor(event.target, '')}
       onPointerDown={(event) => {
@@ -243,6 +250,9 @@ function Label({
 }) {
   return (
     <Text
+      {...CHEAP}
+      name={LOD.full}
+      ref={applyDetail}
       x={layout.x}
       y={layout.y}
       width={layout.w}
@@ -290,8 +300,11 @@ function StickyNode({
   return (
     <>
       <Rect
+        {...CHEAP}
         width={w}
         height={h}
+        name={LOD.shadow}
+        ref={applyDetail}
         fill={fill}
         stroke={stroke ?? undefined}
         strokeWidth={stroke ? 2 : 0}
@@ -302,6 +315,7 @@ function StickyNode({
         shadowOffsetY={3}
       />
       <Shape
+        {...CHEAP}
         width={w}
         height={h}
         fill="rgba(0, 0, 0, 0.08)"
@@ -355,6 +369,7 @@ function ObjectBody({
         return (
           <>
             <Shape
+              {...CHEAP}
               width={w}
               height={h}
               fill={fill}
@@ -369,6 +384,7 @@ function ObjectBody({
       return (
         <>
           <Rect
+            {...CHEAP}
             width={w}
             height={h}
             fill={fill}
@@ -386,6 +402,7 @@ function ObjectBody({
         return (
           <>
             <Shape
+              {...CHEAP}
               name="bounds"
               width={w}
               height={h}
@@ -404,6 +421,7 @@ function ObjectBody({
       return (
         <>
           <Ellipse
+            {...CHEAP}
             x={w / 2}
             y={h / 2}
             radiusX={radiusX}
@@ -418,13 +436,28 @@ function ObjectBody({
     }
 
     case 'text':
-      // The words are all there is to a text object, so they catch the pointer.
-      return <Label text={text} layout={layout!} editing={editing} listening />;
+      // The words are all there is to a text object, so they catch the pointer. Zoomed far out,
+      // a faint block stands in for them.
+      return (
+        <>
+          <Label text={text} layout={layout!} editing={editing} listening />
+          <Rect
+            {...CHEAP}
+            name={LOD.low}
+            ref={applyDetail}
+            width={w}
+            height={h}
+            fill={layout!.color}
+            opacity={0.25}
+          />
+        </>
+      );
 
     case 'frame':
       return (
         <>
           <Rect
+            {...CHEAP}
             name="bounds"
             width={w}
             height={h}
@@ -442,7 +475,11 @@ function ObjectBody({
     case 'draw': {
       const points = (object.points ?? []).map((value, i) => value * (i % 2 ? h : w));
       return (
-        <Line points={asLine(points)} {...penStyle(variant, penColor(object.stroke, palette))} />
+        <Line
+          {...CHEAP}
+          points={asLine(points)}
+          {...penStyle(variant, penColor(object.stroke, palette))}
+        />
       );
     }
 
@@ -452,7 +489,7 @@ function ObjectBody({
 }
 
 /** A board object (not a connector), drawn at its own position with its own rotation. */
-export function ObjectNode({
+export const ObjectNode = memo(function ObjectNode({
   object,
   selected,
   draggable,
@@ -496,7 +533,7 @@ export function ObjectNode({
       {object.type === 'frame' && showHandle && <FrameHandle palette={palette} />}
     </Group>
   );
-}
+});
 
 interface ConnectorNodeProps {
   object: BoardObject;
@@ -510,7 +547,7 @@ interface ConnectorNodeProps {
 }
 
 /** A connector, drawn between its two anchors. Its geometry is never stored, only derived. */
-export function ConnectorNode({
+export const ConnectorNode = memo(function ConnectorNode({
   object,
   points,
   selected,
@@ -524,6 +561,7 @@ export function ConnectorNode({
   return (
     <>
       <Arrow
+        {...CHEAP}
         id={object.id}
         ref={(node) => register(object.id, node)}
         points={points}
@@ -541,7 +579,7 @@ export function ConnectorNode({
       )}
     </>
   );
-}
+});
 
 /** Adds an outline in the given colour, for presence: other people's selections. */
 export function OutlineRect({

@@ -26,6 +26,7 @@ const INTERNAL_SECRET = randomBytes(32).toString('hex');
 export interface StackOptions {
   debounceMs?: number;
   accessSweepMs?: number;
+  autoVersionIntervalMs?: number;
   evalHooks?: boolean;
   /** Makes the API's "access changed" call to sync fail. */
   failAccessChanged?: boolean;
@@ -73,6 +74,9 @@ export async function startStack(options: StackOptions = {}) {
       internalSecret: INTERNAL_SECRET,
       debounceMs: options.debounceMs ?? 50,
       ...(options.accessSweepMs !== undefined && { accessSweepMs: options.accessSweepMs }),
+      ...(options.autoVersionIntervalMs !== undefined && {
+        autoVersionIntervalMs: options.autoVersionIntervalMs,
+      }),
     });
     const port = await server.listen(0);
     const client = createSyncClient({ url: `http://127.0.0.1:${port}`, secret: INTERNAL_SECRET });
@@ -85,6 +89,8 @@ export async function startStack(options: StackOptions = {}) {
   const delegate: SyncClient = {
     apply: (boardId, request) => sync.client.apply(boardId, request),
     listObjects: (boardId) => sync.client.listObjects(boardId),
+    saveVersion: (boardId, request) => sync.client.saveVersion(boardId, request),
+    commentsChanged: (boardId, userIds) => sync.client.commentsChanged(boardId, userIds),
     accessChanged: (userId) =>
       options.failAccessChanged
         ? Promise.reject(new Error('access-changed is down'))

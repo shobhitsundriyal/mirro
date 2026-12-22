@@ -1,6 +1,7 @@
 // The board canvas: a Konva stage with three layers (objects, tools, presence). Pan and zoom
 // are applied to the stage directly, not through React state, so a pan does not re-render shapes.
-import type { BoardObject } from '@mirro/shared';
+// Only objects near the screen are mounted (see viewport.ts).
+import { getObjectsMap, type BoardObject } from '@mirro/shared';
 import Konva from 'konva';
 import {
   useCallback,
@@ -31,9 +32,14 @@ import {
   type Box,
   type Point,
 } from './geometry';
+import { CommentPins } from './CommentPins';
+import { cornerOf, layoutPins, middleOf, PIN_SIZE, type Pin } from './pins';
+import type { CommentDraft } from './useComments';
 import { useTheme } from '../theme';
 import { PALETTES, penColor } from './palette';
-import { asLine, ConnectorNode, ObjectNode, OutlineRect, penStyle, scaleHandle } from './shapes';
+import { applyDetailWithin, LOW_DETAIL_ZOOM } from './lod';
+import { ObjectsLayer } from './ObjectsLayer';
+import { asLine, OutlineRect, penStyle, scaleHandle, type PointerHandlers } from './shapes';
 import type { Peer } from './presence';
 import {
   createConnector,
@@ -46,11 +52,23 @@ import {
   type Move,
 } from './ops';
 import { textLayout } from './text-layout';
+import {
+  contentBounds,
+  createListCache,
+  createPathCache,
+  cullArea,
+  fitView,
+  paintedContentBounds,
+  visibleObjects,
+  zoomAbout,
+  type View,
+} from './viewport';
+import { ZoomControls } from './ZoomControls';
 import { TextEditor } from './TextEditor';
 import type { BoardSession } from './useBoardSession';
 
 export type Tool =
-  'select' | 'sticky' | 'rect' | 'ellipse' | 'text' | 'frame' | 'connector' | 'draw';
+  'select' | 'sticky' | 'rect' | 'ellipse' | 'text' | 'frame' | 'connector' | 'draw' | 'comment';
 type ShapeTool = 'sticky' | 'rect' | 'ellipse' | 'text' | 'frame';
 
 export interface Pen {
@@ -70,9 +88,21 @@ interface Stroke {
 const MAX_STROKE_POINTS = 2000;
 
 const CREATION_TOOLS = new Set<Tool>(['sticky', 'rect', 'ellipse', 'text', 'frame']);
-const MIN_ZOOM = 0.1;
+/** Low enough for Fit to take in a board some 12,000 units wide. */
+const MIN_ZOOM = 0.05;
 const MAX_ZOOM = 4;
 const CURSOR_INTERVAL_MS = 33; // about 30 Hz
+const ZOOM_STEP = 1.25;
+const FIT_PADDING = 48;
+/** How long after the last pan or wheel step the objects catch the pointer again. */
+const GESTURE_END_MS = 150;
+/** The canvas width from which the zoom buttons fit beside the toolbar. */
+const ZOOM_BESIDE_TOOLBAR = 1060;
+const NONE: ReadonlySet<string> = new Set();
+
+const isTyping = (target: EventTarget | null) =>
+  target instanceof HTMLElement &&
+  (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName));
 
 // Only the left button drags objects; the middle button pans.
 Konva.dragButtons = [0];
@@ -89,6 +119,16 @@ interface DragState {
   /** Everything that moves: the grabbed objects plus the children of any grabbed frame. */
   moving: string[];
   start: Map<string, Point>;
+  /** How far it has been dragged, for what has no node to read it from. */
+  offset: Point;
+}
+
+/** A press with the comment tool, which places a comment if released without dragging. */
+interface CommentPress {
+  pointerId: number;
+  clientX: number;
+  clientY: number;
+  objectId: string | null;
 }
 
 /** A press inside a selected frame, which becomes a drag of it once the pointer moves. */
@@ -111,6 +151,14 @@ export interface CanvasProps {
   onEditingChange: Dispatch<SetStateAction<string | null>>;
   pending: Pending | null;
   onPendingChange: (pending: Pending | null) => void;
+  /** May place comments, which needs less than editing. */
+  commentable: boolean;
+  pins: Pin[];
+  selectedThreadId: string | null;
+  /** Changes when the selected thread is asked for again, to bring it into view once more. */
+  revealKey: number;
+  onDraft: (draft: CommentDraft) => void;
+  onPinClick: (id: string) => void;
 }
 
 export function Canvas(props: CanvasProps) {
@@ -128,6 +176,12 @@ export function Canvas(props: CanvasProps) {
     onEditingChange,
     pending,
     onPendingChange: setPending,
+    commentable,
+    pins,
+    selectedThreadId,
+    revealKey,
+    onDraft,
+    onPinClick,
   } = props;
   const { doc, awareness, undoManager } = session;
   const userId = session.user.id;
@@ -150,16 +204,136 @@ export function Canvas(props: CanvasProps) {
   const [spaceDown, setSpaceDown] = useState(false);
   const cursorSentAt = useRef(0);
   const selectionRef = useRef(selection);
+  const layerRef = useRef<Konva.Layer>(null);
+  const zoomLabelRef = useRef<HTMLButtonElement>(null);
+  const sizeRef = useRef({ width: 0, height: 0 });
+  const areaRef = useRef<Box | null>(null);
+  /** The painted bounds of everything on the board. */
+  const contentRef = useRef<Box | null>(null);
+  const lowDetail = useRef(false);
+  const gestureTimer = useRef(0);
+  const pinsRef = useRef<HTMLDivElement>(null);
+  const commentPress = useRef<CommentPress | null>(null);
+  /** The selection already brought into view. */
+  const revealed = useRef<string | null>(null);
 
   const [size, setSize] = useState({ width: 0, height: 0 });
   const [marquee, setMarquee] = useState<Box | null>(null);
   const [pointer, setPointer] = useState<Point | null>(null);
+  /** The part of the board whose objects are mounted. */
+  const [area, setArea] = useState<Box | null>(null);
+  /** Whether the server's copy has arrived, so that a missing object is really missing. */
+  const [synced, setSynced] = useState(false);
+  /** What a drag in progress moves, which has to stay mounted. */
+  const [dragIds, setDragIds] = useState(NONE);
+
+  // By content: the parent passes a new array on every render, a peer's cursor move included.
+  const selectionKey = selection.join('\n');
+  const selected = useMemo(
+    () => new Set(selectionKey ? selectionKey.split('\n') : []),
+    [selectionKey],
+  );
 
   useEffect(() => {
     selectionRef.current = selection;
   }, [selection]);
 
-  const activeTool: Tool = editable ? tool : 'select';
+  const activeTool: Tool = editable || (commentable && tool === 'comment') ? tool : 'select';
+
+  useEffect(() => {
+    const { provider } = session;
+    const onSynced = () => setSynced(provider.synced);
+    provider.on('synced', onSynced);
+    onSynced();
+    return () => {
+      provider.off('synced', onSynced);
+    };
+  }, [session]);
+
+  // What the pins are placed from, read by callbacks that must keep their identity.
+  const pinData = useRef<{
+    pins: Pin[];
+    byId: ReadonlyMap<string, BoardObject>;
+    paths: ReadonlyMap<string, number[]>;
+  }>({ pins: [], byId: new Map(), paths: new Map() });
+
+  /** Where the pins are on screen now, a drag or resize in progress included. */
+  const pinPositions = useCallback(() => {
+    const stage = stageRef.current;
+    if (!stage) return [];
+    const { pins: shown, byId: known, paths } = pinData.current;
+    const drag = dragRef.current;
+    const shapeNow = (id: string) => {
+      const object = known.get(id);
+      if (!object || object.type === 'connector') return undefined;
+      const node = nodes.current.get(id);
+      if (node) {
+        return {
+          x: node.x(),
+          y: node.y(),
+          w: object.w * node.scaleX(),
+          h: object.h * node.scaleY(),
+          rotation: node.rotation(),
+        };
+      }
+      // Dragged while off screen, so only the drag knows where it is.
+      const start = drag?.start.get(id);
+      return start
+        ? { ...object, x: start.x + drag!.offset.x, y: start.y + drag!.offset.y }
+        : object;
+    };
+    const anchorOf = (id: string): Point | null => {
+      const object = known.get(id);
+      if (object?.type !== 'connector') {
+        const shape = shapeNow(id);
+        return shape ? cornerOf(shape) : null;
+      }
+      const path = drag
+        ? connectorPoints(object, (end) => {
+            const shape = shapeNow(end);
+            return shape && boxOf(shape);
+          })
+        : paths.get(id);
+      return path ? middleOf(path) : null;
+    };
+    const view = { x: stage.x(), y: stage.y(), scale: stage.scaleX() };
+    return layoutPins(shown, anchorOf, view);
+  }, []);
+
+  const placePins = useCallback(() => {
+    const overlay = pinsRef.current;
+    if (!overlay) return;
+    const positions = pinPositions();
+    Array.from(overlay.children as HTMLCollectionOf<HTMLElement>).forEach((element, i) => {
+      const at = positions[i];
+      element.style.visibility = at ? 'visible' : 'hidden';
+      if (at) element.style.transform = `translate(${at.x}px, ${at.y}px)`;
+    });
+  }, [pinPositions]);
+
+  /** Everything that follows from the stage having moved, zoomed or been resized. */
+  const viewChanged = useCallback(() => {
+    const stage = stageRef.current;
+    const view: View = stage
+      ? { x: stage.x(), y: stage.y(), scale: stage.scaleX() }
+      : { x: 0, y: 0, scale: 1 };
+    const next = cullArea(areaRef.current, view, sizeRef.current, contentRef.current);
+    if (next !== areaRef.current) {
+      areaRef.current = next;
+      setArea(next);
+    }
+    const low = view.scale < LOW_DETAIL_ZOOM;
+    if (low !== lowDetail.current && layerRef.current) {
+      lowDetail.current = low;
+      applyDetailWithin(layerRef.current);
+    }
+    const label = zoomLabelRef.current;
+    const percent = `${Math.round(view.scale * 100)}%`;
+    if (label && label.textContent !== percent) {
+      label.textContent = percent;
+      label.setAttribute('aria-label', `Zoom ${percent}, reset to 100%`);
+    }
+  }, []);
 
   // Resize with the container.
   useEffect(() => {
@@ -167,19 +341,22 @@ export function Canvas(props: CanvasProps) {
     if (!element) return;
     const observer = new ResizeObserver(([entry]) => {
       if (!entry) return;
-      setSize({ width: entry.contentRect.width, height: entry.contentRect.height });
+      const next = { width: entry.contentRect.width, height: entry.contentRect.height };
+      sizeRef.current = next;
+      setSize(next);
+      areaRef.current = null; // a new size starts the culled area afresh
+      if (next.width > 0 && next.height > 0) viewChanged();
     });
     observer.observe(element);
     return () => observer.disconnect();
-  }, []);
+  }, [viewChanged]);
 
   // Space held means "pan": the objects stop reacting to the drag.
   useEffect(() => {
-    const isTyping = (target: EventTarget | null) =>
-      target instanceof HTMLElement &&
-      (target.isContentEditable || ['INPUT', 'TEXTAREA'].includes(target.tagName));
     const hold = (held: boolean) => {
       spaceHeld.current = held;
+      // No button drags a node meanwhile. Turning `draggable` off would re-render every node.
+      Konva.dragButtons = held ? [] : [0];
       setSpaceDown(held);
     };
     const down = (event: KeyboardEvent) => {
@@ -200,6 +377,7 @@ export function Canvas(props: CanvasProps) {
       window.removeEventListener('keydown', down);
       window.removeEventListener('keyup', up);
       window.removeEventListener('blur', release);
+      Konva.dragButtons = [0];
     };
   }, []);
 
@@ -211,8 +389,8 @@ export function Canvas(props: CanvasProps) {
 
   // The awareness selection follows the local selection.
   useEffect(() => {
-    awareness.setLocalStateField('selection', selection);
-  }, [awareness, selection]);
+    awareness.setLocalStateField('selection', [...selected]);
+  }, [awareness, selected]);
 
   const byId = useMemo(() => new Map(objects.map((object) => [object.id, object])), [objects]);
 
@@ -224,16 +402,27 @@ export function Canvas(props: CanvasProps) {
     return result;
   }, [objects]);
 
-  // Connectors are derived from their anchors each render, never stored.
-  const connectorShapes = useMemo(() => {
-    const result = new Map<string, number[]>();
-    for (const object of objects) {
-      if (object.type !== 'connector') continue;
-      const points = connectorPoints(object, (id) => boxes.get(id));
-      if (points) result.set(object.id, points);
-    }
-    return result;
-  }, [objects, boxes]);
+  const [connectorPaths] = useState(createPathCache);
+  const connectorShapes = useMemo(
+    () => connectorPaths(objects, (id) => boxes.get(id)),
+    [connectorPaths, objects, boxes],
+  );
+
+  // Content that grows outside the culled area may be on screen, if the area was being kept.
+  useLayoutEffect(() => {
+    contentRef.current = paintedContentBounds(objects, connectorShapes);
+    if (sizeRef.current.width > 0 && sizeRef.current.height > 0) viewChanged();
+  }, [objects, connectorShapes, viewChanged]);
+
+  const editingKey = editable && editingId && byId.has(editingId) ? editingId : null;
+  const editing = editingKey ? byId.get(editingKey) : undefined;
+  const [sameList] = useState(() => createListCache<BoardObject>());
+  const items = useMemo(() => {
+    if (!area) return [];
+    const keep = new Set([...selected, ...dragIds]);
+    if (editingKey) keep.add(editingKey);
+    return sameList(visibleObjects(objects, connectorShapes, area, keep));
+  }, [sameList, objects, connectorShapes, area, selected, dragIds, editingKey]);
 
   /** Lays the text editor over its object, following pan, zoom and rotation. */
   const placeEditor = useCallback(() => {
@@ -245,6 +434,11 @@ export function Canvas(props: CanvasProps) {
   }, []);
 
   useLayoutEffect(placeEditor);
+
+  useLayoutEffect(() => {
+    pinData.current = { pins, byId, paths: connectorShapes };
+    placePins();
+  });
 
   const register = useCallback(
     (id: string, node: Konva.Node | null) => {
@@ -259,19 +453,28 @@ export function Canvas(props: CanvasProps) {
     [placeEditor],
   );
 
-  // The transformer follows the selection (shapes only; connectors are not resized).
-  useEffect(() => {
+  // The transformer follows the selection (shapes only; connectors are not resized). Run again
+  // when nodes mount, as a newly selected object may not have had one.
+  const syncTransformer = useCallback(() => {
     const transformer = transformerRef.current;
     if (!transformer) return;
     const targets = editable
-      ? selection
+      ? [...selected]
           .filter((id) => byId.get(id) && byId.get(id)?.type !== 'connector')
           .map((id) => nodes.current.get(id))
           .filter((node): node is Konva.Node => Boolean(node))
       : [];
     transformer.nodes(targets);
     transformer.getLayer()?.batchDraw();
-  }, [selection, objects, editable, byId]);
+  }, [selected, editable, byId]);
+
+  useEffect(syncTransformer, [syncTransformer]);
+
+  // Nodes are committed after React's own effects have run.
+  const onNodesCommitted = useCallback(() => {
+    syncTransformer();
+    placePins();
+  }, [syncTransformer, placePins]);
 
   // A new object reaches `objects` a frame after it is created, so a missing one is only closed
   // once it has been seen: it was deleted, here or by someone else.
@@ -440,7 +643,11 @@ export function Canvas(props: CanvasProps) {
     const stage = event.target.getStage();
     if (!stage) return;
     dragRef.current = null; // left over if the dragged object was deleted mid-drag
+    setDragIds(NONE);
     framePress.current = null;
+    commentPress.current = null;
+    // So that moving or releasing over a pin still reaches the stage.
+    (event.evt.target as Element).setPointerCapture?.(event.evt.pointerId);
     // Panning starts anywhere, over objects too.
     if (spaceHeld.current || event.evt.button === 1) {
       // Keeps focus where it is, so a pan does not close the text editor.
@@ -461,6 +668,10 @@ export function Canvas(props: CanvasProps) {
 
     onEditingChange(null);
 
+    if (activeTool === 'comment') {
+      pressForComment(event.evt, null);
+      return;
+    }
     if (activeTool === 'select') {
       const position = stage.getPointerPosition();
       const frame =
@@ -483,17 +694,35 @@ export function Canvas(props: CanvasProps) {
     createAt(point, activeTool);
   }
 
+  function pressForComment(event: PointerEvent, objectId: string | null): void {
+    if (event.button !== 0) return;
+    const { pointerId, clientX, clientY } = event;
+    commentPress.current = { pointerId, clientX, clientY, objectId };
+  }
+
+  /** Forgets a press that has turned into a drag. */
+  function checkCommentPress(event: PointerEvent): void {
+    const press = commentPress.current;
+    if (!press || press.pointerId !== event.pointerId) return;
+    const moved = Math.hypot(event.clientX - press.clientX, event.clientY - press.clientY);
+    if (moved >= Konva.dragDistance) commentPress.current = null;
+  }
+
   function onStagePointerMove(event: Konva.KonvaEventObject<PointerEvent>): void {
     const stage = stageRef.current;
     if (!stage) return;
     if (panRef.current.active) {
+      suspendHits();
       stage.position({
         x: stage.x() + event.evt.movementX,
         y: stage.y() + event.evt.movementY,
       });
+      viewChanged();
       placeEditor();
+      placePins();
       return;
     }
+    checkCommentPress(event.evt);
     dragPressedFrame(event);
     const point = worldPointer();
     if (!point) return;
@@ -506,7 +735,17 @@ export function Canvas(props: CanvasProps) {
   }
 
   function onStagePointerUp(event: Konva.KonvaEventObject<PointerEvent>): void {
+    if (panRef.current.active) resumeHits();
     panRef.current = { active: false };
+    checkCommentPress(event.evt);
+    const press = commentPress.current;
+    commentPress.current = null;
+    const released = worldPointer();
+    if (press?.pointerId === event.evt.pointerId && activeTool === 'comment' && released) {
+      onDraft({ x: released.x, y: released.y, objectId: press.objectId });
+      onToolDone();
+      return;
+    }
     // Never moved, so it was a click on empty space.
     if (framePress.current) {
       framePress.current = null;
@@ -537,35 +776,134 @@ export function Canvas(props: CanvasProps) {
     onSelectionChange(merged);
   }
 
+  // ---- view -------------------------------------------------------------------------------
+
+  // While panning or zooming the objects are not hit-tested, which spares drawing the hit canvas.
+  const resumeHits = useCallback(() => {
+    window.clearTimeout(gestureTimer.current);
+    const layer = layerRef.current;
+    if (!layer || layer.listening()) return;
+    layer.listening(true);
+    layer.drawHit();
+  }, []);
+
+  const suspendHits = useCallback(() => {
+    window.clearTimeout(gestureTimer.current);
+    layerRef.current?.listening(false);
+    gestureTimer.current = window.setTimeout(resumeHits, GESTURE_END_MS);
+  }, [resumeHits]);
+
+  useEffect(() => () => window.clearTimeout(gestureTimer.current), []);
+
+  /** Moves and zooms the stage. Every change of view but a pointer pan comes through here. */
+  const setView = useCallback(
+    (view: View) => {
+      const stage = stageRef.current;
+      if (!stage) return;
+      const zoomed = view.scale !== stage.scaleX();
+      suspendHits();
+      stage.scale({ x: view.scale, y: view.scale });
+      stage.position({ x: view.x, y: view.y });
+      viewChanged();
+      // Nodes mounted later size their own grip.
+      if (zoomed) for (const node of nodes.current.values()) scaleHandle(node);
+      stage.batchDraw();
+      placeEditor();
+      placePins();
+    },
+    [placeEditor, placePins, suspendHits, viewChanged],
+  );
+
   const onWheel = useCallback(
     (event: WheelEvent) => {
       event.preventDefault();
       const stage = stageRef.current;
       const pointerAt = stage?.getPointerPosition();
       if (!stage || !pointerAt) return;
+      const view = { x: stage.x(), y: stage.y(), scale: stage.scaleX() };
 
       if (event.ctrlKey || event.metaKey) {
         // Pinch on a trackpad arrives as ctrl+wheel. Zoom keeps the point under the cursor fixed.
-        const oldScale = stage.scaleX();
-        const origin = {
-          x: (pointerAt.x - stage.x()) / oldScale,
-          y: (pointerAt.y - stage.y()) / oldScale,
-        };
-        const next = Math.min(
-          MAX_ZOOM,
-          Math.max(MIN_ZOOM, oldScale * Math.exp(-event.deltaY * 0.01)),
-        );
-        stage.scale({ x: next, y: next });
-        stage.position({ x: pointerAt.x - origin.x * next, y: pointerAt.y - origin.y * next });
-        for (const node of nodes.current.values()) scaleHandle(node);
+        const next = view.scale * Math.exp(-event.deltaY * 0.01);
+        setView(zoomAbout(view, pointerAt, Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, next))));
       } else {
-        stage.position({ x: stage.x() - event.deltaX, y: stage.y() - event.deltaY });
+        setView({ ...view, x: view.x - event.deltaX, y: view.y - event.deltaY });
       }
-      stage.batchDraw();
-      placeEditor();
     },
-    [placeEditor],
+    [setView],
   );
+
+  /** Zoom from the buttons, about the middle of the screen. */
+  function zoomTo(scale: (current: number) => number): void {
+    const stage = stageRef.current;
+    if (!stage) return;
+    const view = { x: stage.x(), y: stage.y(), scale: stage.scaleX() };
+    const middle = { x: stage.width() / 2, y: stage.height() / 2 };
+    const next = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, scale(view.scale)));
+    setView(zoomAbout(view, middle, next));
+  }
+
+  function zoomToFit(): void {
+    const content = contentBounds(objects, connectorShapes);
+    if (!content) return;
+    const limits = { min: MIN_ZOOM, max: MAX_ZOOM, padding: FIT_PADDING };
+    setView(fitView(content, sizeRef.current, limits));
+  }
+
+  // Shift+1 fits the board on screen.
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.code !== 'Digit1' || !event.shiftKey || isTyping(event.target)) return;
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
+      event.preventDefault();
+      zoomToFit();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  });
+
+  /** Centres a pin that is more than `margin` short of being on screen, keeping the zoom. */
+  const bringIntoView = useCallback(
+    (id: string, margin: number) => {
+      const stage = stageRef.current;
+      const container = containerRef.current;
+      const at = pinPositions()[pinData.current.pins.findIndex((pin) => pin.id === id)];
+      if (!stage || !container || !at) return;
+      // Measured now: the stage is still the old size while a panel is opening.
+      const { clientWidth: width, clientHeight: height } = container;
+      const seen =
+        at.x >= margin && at.y >= margin && at.x <= width - margin && at.y <= height - margin;
+      if (seen) return;
+      setView({
+        x: stage.x() + width / 2 - at.x,
+        y: stage.y() + height / 2 - at.y,
+        scale: stage.scaleX(),
+      });
+    },
+    [pinPositions, setView],
+  );
+
+  // Brings a newly selected thread's pin into view, once. It waits for the thread and its object
+  // to load, or the pin would be sought at the point the object has since left.
+  useEffect(() => {
+    if (selectedThreadId === null) {
+      revealed.current = null;
+      return;
+    }
+    const wanted = `${revealKey}:${selectedThreadId}`;
+    if (revealed.current === wanted || size.width === 0) return;
+    const pin = pins.find((candidate) => candidate.id === selectedThreadId);
+    if (!pin) return;
+    // The doc can be ahead of `objects`, which follows it a frame later.
+    const { objectId } = pin;
+    if (objectId !== null && !byId.has(objectId)) {
+      if (!synced || getObjectsMap(doc).has(objectId)) return;
+    }
+    revealed.current = wanted;
+    bringIntoView(pin.id, PIN_SIZE / 2);
+  }, [selectedThreadId, revealKey, pins, byId, synced, size, doc, bringIntoView]);
+
+  const focusPin = useCallback((id: string) => bringIntoView(id, 0), [bringIntoView]);
 
   const onEditorWheel = useCallback(
     (event: WheelEvent) => {
@@ -586,6 +924,11 @@ export function Canvas(props: CanvasProps) {
     if (activeTool === 'draw') return; // the stage draws, over objects too
     event.cancelBubble = true;
     dragRef.current = null;
+    commentPress.current = null;
+    if (activeTool === 'comment') {
+      pressForComment(event.evt, object.id);
+      return;
+    }
     const point = worldPointer();
     if (!point) return;
 
@@ -628,7 +971,7 @@ export function Canvas(props: CanvasProps) {
   }
 
   function onObjectDoubleClick(object: BoardObject): void {
-    if (!editable || spaceHeld.current || activeTool === 'draw') return;
+    if (!editable || spaceHeld.current || activeTool === 'draw' || activeTool === 'comment') return;
     onSelectionChange([object.id]);
     openEditor(object.id);
   }
@@ -648,10 +991,22 @@ export function Canvas(props: CanvasProps) {
     const moving = movingSet(objects, direct);
     const start = new Map<string, Point>();
     for (const id of moving) {
+      // A connector is derived from its ends, so it is never moved itself. A frame's child off
+      // screen has no node, so its own position is where it starts.
+      const current = byId.get(id);
+      if (!current || current.type === 'connector') continue;
       const node = nodes.current.get(id);
-      if (node) start.set(id, { x: node.x(), y: node.y() });
+      start.set(id, node ? { x: node.x(), y: node.y() } : { x: current.x, y: current.y });
     }
-    dragRef.current = { leaderId: object.id, direct, moving, start };
+    dragRef.current = { leaderId: object.id, direct, moving, start, offset: { x: 0, y: 0 } };
+    const moved = new Set(moving);
+    for (const connector of objects) {
+      const { from, to } = connector;
+      if ((from && moved.has(from.objectId)) || (to && moved.has(to.objectId))) {
+        moved.add(connector.id);
+      }
+    }
+    setDragIds(moved);
     undoManager.stopCapturing();
   }
 
@@ -663,12 +1018,10 @@ export function Canvas(props: CanvasProps) {
     if (!leader || !origin) return;
     const dx = leader.x() - origin.x;
     const dy = leader.y() - origin.y;
+    drag.offset = { x: dx, y: dy };
 
-    for (const id of drag.moving) {
-      if (id === object.id) continue;
-      const node = nodes.current.get(id);
-      const start = drag.start.get(id);
-      if (node && start) node.position({ x: start.x + dx, y: start.y + dy });
+    for (const [id, start] of drag.start) {
+      if (id !== object.id) nodes.current.get(id)?.position({ x: start.x + dx, y: start.y + dy });
     }
     // Connectors follow their shapes while the drag is in progress.
     const moved = new Set(drag.moving);
@@ -676,20 +1029,22 @@ export function Canvas(props: CanvasProps) {
       if (connector.type !== 'connector' || !connector.from || !connector.to) continue;
       if (!moved.has(connector.from.objectId) && !moved.has(connector.to.objectId)) continue;
       const points = connectorPoints(connector, (id) => {
-        const node = nodes.current.get(id);
+        const start = drag.start.get(id);
         const box = boxes.get(id);
-        return node && box ? { x: node.x(), y: node.y(), w: box.w, h: box.h } : box;
+        return start && box ? { ...box, x: start.x + dx, y: start.y + dy } : box;
       });
       const shapeNode = nodes.current.get(connector.id) as Konva.Arrow | undefined;
       if (points && shapeNode) shapeNode.points(points);
     }
     stageRef.current?.batchDraw();
+    placePins();
   }
 
   function onObjectDragEnd(_event: Konva.KonvaEventObject<DragEvent>, object: BoardObject): void {
     const drag = dragRef.current;
     if (!drag || drag.leaderId !== object.id) return;
     dragRef.current = null;
+    setDragIds(NONE);
     const leader = nodes.current.get(object.id);
     const origin = drag.start.get(object.id);
     if (!leader || !origin) return;
@@ -751,14 +1106,31 @@ export function Canvas(props: CanvasProps) {
 
   // ---- render -----------------------------------------------------------------------------
 
-  const draggable = editable && activeTool === 'select' && !spaceDown;
-  const selected = new Set(selection);
-  // Frames lie beneath everything; the rest, connectors included, stack in z order.
-  const layered = [
-    ...objects.filter((object) => object.type === 'frame'),
-    ...objects.filter((object) => object.type !== 'frame'),
-  ];
-  const editing = editable && editingId ? byId.get(editingId) : undefined;
+  // Stable handlers for the memoized nodes, calling whatever is current.
+  const latest = useRef<PointerHandlers | null>(null);
+  useLayoutEffect(() => {
+    latest.current = {
+      onPointerDown: onObjectPointerDown,
+      onDoubleClick: onObjectDoubleClick,
+      onDragStart: onObjectDragStart,
+      onDragMove: onObjectDragMove,
+      onDragEnd: onObjectDragEnd,
+    };
+  });
+  const [handlers] = useState<PointerHandlers>(() => ({
+    onPointerDown: (event, object) => latest.current?.onPointerDown(event, object),
+    onDoubleClick: (object) => latest.current?.onDoubleClick(object),
+    onDragStart: (event, object) => latest.current?.onDragStart(event, object),
+    onDragMove: (event, object) => latest.current?.onDragMove(event, object),
+    onDragEnd: (event, object) => latest.current?.onDragEnd(event, object),
+  }));
+
+  const pinClick = useRef(onPinClick);
+  useLayoutEffect(() => {
+    pinClick.current = onPinClick;
+  });
+  const clickPin = useCallback((id: string) => pinClick.current(id), []);
+
   const editorLayout = editing && textLayout(editing, palette, connectorShapes.get(editing.id));
 
   const cursorStyle: CSSProperties = {
@@ -776,7 +1148,8 @@ export function Canvas(props: CanvasProps) {
     : null;
 
   return (
-    <div ref={containerRef} style={cursorStyle}>
+    // Before Konva hit-tests a press, which may come in the middle of a wheel gesture.
+    <div ref={containerRef} style={cursorStyle} onPointerDownCapture={resumeHits}>
       {size.width > 0 && size.height > 0 && (
         <Stage
           ref={stageRef}
@@ -790,44 +1163,19 @@ export function Canvas(props: CanvasProps) {
           onWheel={(event) => onWheel(event.evt)}
           onContextMenu={(event) => event.evt.preventDefault()}
         >
-          <Layer>
-            {layered.map((object) => {
-              if (object.type === 'connector') {
-                const points = connectorShapes.get(object.id);
-                if (!points) return null; // dangling: one end was deleted
-                return (
-                  <ConnectorNode
-                    key={object.id}
-                    object={object}
-                    points={points}
-                    selected={selected.has(object.id)}
-                    editing={editing?.id === object.id}
-                    palette={palette}
-                    register={register}
-                    onPointerDown={onObjectPointerDown}
-                    onDoubleClick={onObjectDoubleClick}
-                  />
-                );
-              }
-              return (
-                <ObjectNode
-                  key={object.id}
-                  object={object}
-                  selected={selected.has(object.id)}
-                  editing={editing?.id === object.id}
-                  palette={palette}
-                  showHandle={editable && activeTool === 'select'}
-                  draggable={draggable}
-                  register={register}
-                  onPointerDown={onObjectPointerDown}
-                  onDoubleClick={onObjectDoubleClick}
-                  onDragStart={onObjectDragStart}
-                  onDragMove={onObjectDragMove}
-                  onDragEnd={onObjectDragEnd}
-                />
-              );
-            })}
-          </Layer>
+          <ObjectsLayer
+            ref={layerRef}
+            items={items}
+            paths={connectorShapes}
+            selected={selected}
+            editingId={editingKey}
+            palette={palette}
+            draggable={editable && activeTool === 'select'}
+            showHandle={editable && activeTool === 'select'}
+            register={register}
+            handlers={handlers}
+            onCommit={onNodesCommitted}
+          />
 
           <Layer>
             <Transformer
@@ -835,7 +1183,7 @@ export function Canvas(props: CanvasProps) {
               // While typing, the border stays but the handles go.
               rotateEnabled={!editing}
               resizeEnabled={!editing}
-              listening={!spaceDown && activeTool !== 'draw'}
+              listening={!spaceDown && activeTool !== 'draw' && activeTool !== 'comment'}
               keepRatio={false}
               borderStroke={palette.accent}
               anchorStroke={palette.accent}
@@ -847,6 +1195,7 @@ export function Canvas(props: CanvasProps) {
                   ? oldBox
                   : newBox
               }
+              onTransform={placePins}
               onTransformEnd={onTransformEnd}
             />
             {/* The stroke in progress, drawn directly through its ref. */}
@@ -937,6 +1286,23 @@ export function Canvas(props: CanvasProps) {
           </Layer>
         </Stage>
       )}
+
+      <CommentPins
+        pins={pins}
+        overlayRef={pinsRef}
+        onWheel={onEditorWheel}
+        onPinClick={clickPin}
+        onPinFocus={focusPin}
+      />
+
+      <ZoomControls
+        narrow={size.width < ZOOM_BESIDE_TOOLBAR}
+        labelRef={zoomLabelRef}
+        onZoomOut={() => zoomTo((scale) => scale / ZOOM_STEP)}
+        onZoomIn={() => zoomTo((scale) => scale * ZOOM_STEP)}
+        onReset={() => zoomTo(() => 1)}
+        onFit={zoomToFit}
+      />
 
       {editing && editorLayout && (
         <TextEditor

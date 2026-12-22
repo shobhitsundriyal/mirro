@@ -2,13 +2,31 @@
 import {
   authResponseSchema,
   boardSchema,
+  commentSchema,
+  memberSchema,
+  notificationsResponseSchema,
+  objectsResponseSchema,
+  shareLinkSchema,
+  versionSchema,
   workspaceSchema,
+  type AddMemberBody,
   type AuthResponse,
   type Board,
+  type Comment,
   type CreateBoardBody,
+  type CreateReplyBody,
+  type CreateThreadBody,
+  type NotificationsResponse,
+  type CreateVersionBody,
+  type ObjectsResponse,
   type CreateWorkspaceBody,
   type LoginBody,
+  type Member,
+  type Role,
+  type ShareLink,
+  type ShareLinkRole,
   type SignupBody,
+  type Version,
   type Workspace,
 } from '@mirro/shared';
 import { z } from 'zod';
@@ -94,6 +112,67 @@ export const api = {
 
   createBoard: (body: CreateBoardBody): Promise<Board> =>
     request(boardSchema, '/boards', { method: 'POST', body }),
+
+  members: (boardId: string): Promise<Member[]> =>
+    request(z.array(memberSchema), `/boards/${boardId}/members`),
+
+  addMember: (boardId: string, body: AddMemberBody): Promise<Member> =>
+    request(memberSchema, `/boards/${boardId}/members`, { method: 'POST', body }),
+
+  updateMember: (boardId: string, userId: string, role: Role): Promise<Member> =>
+    request(memberSchema, `/boards/${boardId}/members/${userId}`, {
+      method: 'PATCH',
+      body: { role },
+    }),
+
+  // A 204 has no body, which `request` reads as null.
+  removeMember: (boardId: string, userId: string): Promise<null> =>
+    request(z.null(), `/boards/${boardId}/members/${userId}`, { method: 'DELETE' }),
+
+  shareLinks: (boardId: string): Promise<ShareLink[]> =>
+    request(z.array(shareLinkSchema), `/boards/${boardId}/share-links`),
+
+  createShareLink: (boardId: string, role: ShareLinkRole): Promise<ShareLink> =>
+    request(shareLinkSchema, `/boards/${boardId}/share-links`, { method: 'POST', body: { role } }),
+
+  revokeShareLink: (boardId: string, token: string): Promise<null> =>
+    request(z.null(), `/boards/${boardId}/share-links/${encodeURIComponent(token)}`, {
+      method: 'DELETE',
+    }),
+
+  versions: (boardId: string): Promise<Version[]> =>
+    request(z.array(versionSchema), `/boards/${boardId}/versions`),
+
+  saveVersion: (boardId: string, body: CreateVersionBody): Promise<Version> =>
+    request(versionSchema, `/boards/${boardId}/versions`, { method: 'POST', body }),
+
+  versionObjects: (boardId: string, versionId: string): Promise<ObjectsResponse> =>
+    request(objectsResponseSchema, `/boards/${boardId}/versions/${versionId}/objects`),
+
+  comments: (boardId: string): Promise<Comment[]> =>
+    request(z.array(commentSchema), `/boards/${boardId}/comments`),
+
+  createThread: (boardId: string, body: CreateThreadBody): Promise<Comment> =>
+    request(commentSchema, `/boards/${boardId}/comments`, { method: 'POST', body }),
+
+  reply: (boardId: string, body: CreateReplyBody): Promise<Comment> =>
+    request(commentSchema, `/boards/${boardId}/comments`, { method: 'POST', body }),
+
+  resolveComment: (boardId: string, commentId: string, resolved: boolean): Promise<Comment> =>
+    request(commentSchema, `/boards/${boardId}/comments/${commentId}`, {
+      method: 'PATCH',
+      body: { resolved },
+    }),
+
+  deleteComment: (boardId: string, commentId: string): Promise<null> =>
+    request(z.null(), `/boards/${boardId}/comments/${commentId}`, { method: 'DELETE' }),
+
+  notifications: (): Promise<NotificationsResponse> =>
+    request(notificationsResponseSchema, '/notifications'),
+
+  /** Without ids, all of them. */
+  markNotificationsRead: (ids?: string[]): Promise<null> =>
+    request(z.null(), '/notifications/read', { method: 'POST', body: ids ? { ids } : {} }),
 
   joinShareLink: (token: string): Promise<{ boardId: string }> =>
     request(z.object({ boardId: z.uuid() }), `/share-links/${encodeURIComponent(token)}/join`, {

@@ -154,8 +154,8 @@ ai_jobs(id, board_id, kind, status, progress, input jsonb, result jsonb, request
 1. On every client update, Hocuspocus `onStoreDocument` (debounced at about 1s) appends the **binary Yjs update** to `board_updates`.
 2. **Load** = the latest `board_snapshots.state` plus the updates after it, joined with `Y.mergeUpdates` and sent to the client in one binary. That is fast even at 2k objects.
 3. **Compaction**: past 200 updates or 512 KB, encode the full doc state and write a new snapshot. Then delete the updates it covers, in one SQL transaction.
-4. **Version history**: an automatic version every 10 minutes of activity, plus manual named versions, stored as full state blobs.
-5. **Restore** = load the old version into a temporary Y.Doc, diff it against the live doc, and apply a **forward transaction** that adds, deletes and sets fields until the boards match. History is never rewritten, so offline clients still merge, and the restore itself can be undone.
+4. **Version history**: an automatic version is taken on the first save after 10 minutes without a version. It holds the board as it was stored just **before** that save, so even "select all, delete" can be recovered. The newest 50 automatic versions are kept, and named versions are kept forever. All are stored as full state blobs.
+5. **Restore** runs in the browser. It fetches the version's objects, saves the current board as a named version first, then applies one **forward transaction** (`restoreObjects` in `packages/shared`) that adds, deletes and sets fields until the boards match. It goes through sync like any edit, so roles are enforced, everyone sees it live, and Ctrl+Z undoes it.
 
 ---
 
@@ -190,16 +190,16 @@ All shapes are our own React components on top of Konva primitives. The object `
 | `connector` | straight or elbow, arrowheads, sticks to the anchors of its shapes and follows them as they move, optional label |
 | `draw` | freehand pen stroke: thin, default, thick or marker width; points stored relative to its box |
 
-**Interactions**: infinite pan (space+drag, trackpad) and zoom-to-cursor. Click, shift-click and marquee select. A Konva `Transformer` handles move and resize. Also: duplicate, delete, copy/paste, keyboard nudge, double-click to edit text (HTML textarea overlay bound to Y.Text), and toolbar plus shortcuts (V, S, R, O, T, F, C, P for the pen), and `]` / `[` to bring forward or send backward (with Shift: to front or back). A frame also has a grip beside its top-left corner to move it by. Light and dark mode (following the system until chosen) cover the whole app; the theme is per viewer and never stored on the board.
+**Interactions**: infinite pan (space+drag, trackpad), zoom-to-cursor, zoom buttons and Fit (Shift+1). Click, shift-click and marquee select. A Konva `Transformer` handles move and resize. Also: duplicate, delete, copy/paste, keyboard nudge, double-click to edit text (HTML textarea overlay bound to Y.Text), and toolbar plus shortcuts (V, S, R, O, T, F, C, P for the pen, M for the comment tool), and `]` / `[` to bring forward or send backward (with Shift: to front or back). A frame also has a grip beside its top-left corner to move it by. Light and dark mode (following the system until chosen) cover the whole app; the theme is per viewer and never stored on the board.
 
 **Undo/redo per user**: one `Y.UndoManager` per client with `trackedOrigins = {localOrigin}`. Only *your own* edits are undone, never a teammate's. A drag is grouped into one undo step with `captureTimeout` and an explicit `stopCapturing()`.
 
 **Performance (M4/G2)**:
-- An rbush spatial index gives **viewport culling**, so only visible objects are rendered.
+- **Viewport culling** is a linear scan with half a screen of margin. At 2,000 objects a spatial index is not worth it. Only changed objects are re-read from Yjs and keep their identity, so memoized shapes do not re-render. Below 25% zoom, text and shadows are skipped. Objects are not hit-tested during a pan or zoom.
 - Three layers: static objects, the selection/drag layer, and a cursors layer.
 - `listening(false)` on objects while panning, `perfectDrawEnabled(false)`, and bitmap caching for complex shapes.
 - Remote updates are batched per animation frame. Each React shape is memoized and subscribes to its own Y.Map.
-- A seed script makes a 2,000-object board. Playwright measures time-to-first-render (target < 2s) and pan FPS.
+- The seed script is `pnpm seed:board`, which makes a 2,000-object board. Measured on 2026-12-22 with a production build and local servers: a cold load takes about 0.3 s. Playwright measurement (time-to-first-render, target < 2s, and pan FPS) comes in S5.
 
 ---
 
@@ -214,10 +214,10 @@ All shapes are our own React components on top of Konva primitives. The object `
 
 ## 7. Comments, mentions, notifications (M5)
 
-- Comments and threads are stored in Postgres and pinned to an `objectId`, with a fallback to a canvas point. Pins show on the canvas.
+- Comments and threads are stored in Postgres and pinned to an `objectId`, with a fallback to a canvas point. Pins show on the canvas. Comments are fetched over REST.
 - Typing `@` autocompletes board members. Mentions are written to `mentions`, and a `notifications` row is created for each mentioned user.
-- Live delivery uses Hocuspocus **stateless messages** for open boards (new comment, new notification). The bell icon shows unread items.
-- Commenters can comment but not edit. Viewers can only read.
+- The socket only sends "comments changed" and "notification" signals for open boards, and browsers refetch over REST. The bell icon shows unread items. It also refreshes on window focus and every minute, because the boards list has no socket. Notifications for boards the user can no longer open are hidden.
+- Commenters can comment but not edit. Viewers can only read. Resolve and reopen is for commenters and up. Deleting is for the comment's author or an owner.
 
 ---
 
@@ -307,7 +307,7 @@ Enabled only when `EVAL_HOOKS=1`.
 - [x] Create the public GitHub repo (https://github.com/shobhitsundriyal/mirro)
 - [x] S2: when sync sends a `{type:'role'}` message, the web client must drop its local doc and resync. Otherwise edits made while read-only stay stuck, or get uploaded after a promotion
 - [x] S2.5: set Fastify `trustProxy`, so the login rate limit is per visitor (checked live on IPv4 and IPv6)
-- [ ] Web app: add a Share button and dialog (add members by email with a role, create share links). The API already supports both
+- [x] Web app: add a Share button and dialog (add members by email with a role, create share links). The API already supports both
 - [ ] S2.5: choose where the nightly Postgres backup is copied, outside Hostinger
 - [ ] S6: with two sync instances, the API's "access changed" and "close board" calls must reach both, and saving must be re-checked, because both would store the same edit
 - [ ] After grading: set `EVAL_HOOKS=0` in production

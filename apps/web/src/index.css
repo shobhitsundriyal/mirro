@@ -98,3 +98,8 @@ body,
     0 0 0 1000px var(--surface) inset,
     0 0 0 3px var(--focus-ring);
 }
+
+/* The default backdrop is too faint to show on the dark theme. */
+.share-dialog::backdrop {
+  background: rgba(0, 0, 0, 0.45);
+}

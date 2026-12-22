@@ -20,7 +20,8 @@
     "test": "turbo run test",
     "test:integration": "pnpm --filter @mirro/integration-tests test:integration",
     "format": "prettier --write .",
-    "format:check": "prettier --check ."
+    "format:check": "prettier --check .",
+    "seed:board": "pnpm --filter @mirro/integration-tests seed:board"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",

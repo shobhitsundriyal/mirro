@@ -2,10 +2,13 @@ import {
   applyResponseSchema,
   errorResponseSchema,
   objectsResponseSchema,
+  saveVersionResponseSchema,
   type ApplyRequest,
   type ApplyResponse,
   type BoardObject,
   type ErrorResponse,
+  type SaveVersionRequest,
+  type SaveVersionResponse,
 } from '@mirro/shared';
 import type { z } from 'zod';
 
@@ -14,6 +17,8 @@ export const SYNC_TIMEOUT_MS = 10_000;
 export interface SyncClient {
   apply(boardId: string, request: ApplyRequest): Promise<ApplyResponse>;
   listObjects(boardId: string): Promise<BoardObject[]>;
+  saveVersion(boardId: string, request: SaveVersionRequest): Promise<SaveVersionResponse>;
+  commentsChanged(boardId: string, notifyUserIds: string[]): Promise<void>;
   accessChanged(userId: string): Promise<void>;
   closeBoard(boardId: string): Promise<void>;
 }
@@ -85,6 +90,11 @@ export function createSyncClient({ url, secret }: { url: string; secret: string 
       read(applyResponseSchema, call('POST', `${boardPath(boardId)}/apply`, request)),
     listObjects: async (boardId) =>
       (await read(objectsResponseSchema, call('GET', `${boardPath(boardId)}/objects`))).objects,
+    saveVersion: (boardId, request) =>
+      read(saveVersionResponseSchema, call('POST', `${boardPath(boardId)}/versions`, request)),
+    commentsChanged: async (boardId, notifyUserIds) => {
+      await call('POST', `${boardPath(boardId)}/comments`, { notifyUserIds });
+    },
     accessChanged: async (userId) => {
       await call('POST', '/internal/access-changed', { userId });
     },

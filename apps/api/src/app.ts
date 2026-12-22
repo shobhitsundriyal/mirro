@@ -8,9 +8,12 @@ import { registerErrorHandlers } from './errors.js';
 import { createAuth } from './plugins/auth.js';
 import { authRoutes } from './routes/auth.js';
 import { boardRoutes } from './routes/boards.js';
+import { commentRoutes } from './routes/comments.js';
 import { evalRoutes } from './routes/eval.js';
 import { memberRoutes } from './routes/members.js';
+import { notificationRoutes } from './routes/notifications.js';
 import { shareLinkRoutes } from './routes/share-links.js';
+import { versionRoutes } from './routes/versions.js';
 import { workspaceRoutes } from './routes/workspaces.js';
 import type { SyncClient } from './sync-client.js';
 
@@ -123,6 +126,9 @@ export function buildApp(deps: AppDeps) {
   app.register(boardRoutes, prefixed);
   app.register(memberRoutes, prefixed);
   app.register(shareLinkRoutes, prefixed);
+  app.register(versionRoutes, prefixed);
+  app.register(commentRoutes, prefixed);
+  app.register(notificationRoutes, prefixed);
   if (deps.evalHooks) app.register(evalRoutes, prefixed);
 
   app.get('/health', async (request, reply) => {

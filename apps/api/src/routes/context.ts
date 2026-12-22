@@ -36,3 +36,17 @@ export async function notifyAccessChanged(
     request.log.error({ error: safeError(error), userId }, 'could not tell sync about access');
   }
 }
+
+/** Call after commit. A failure is only logged: browsers see the change when they next load. */
+export async function notifyCommentsChanged(
+  sync: SyncClient,
+  request: FastifyRequest,
+  boardId: string,
+  notifyUserIds: string[],
+): Promise<void> {
+  try {
+    await sync.commentsChanged(boardId, notifyUserIds);
+  } catch (error) {
+    request.log.error({ error: safeError(error), boardId }, 'could not tell sync about comments');
+  }
+}

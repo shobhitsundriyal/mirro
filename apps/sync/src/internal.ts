@@ -5,10 +5,14 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import {
   accessChangedRequestSchema,
   applyRequestSchema,
+  commentsChangedRequestSchema,
   InvalidObjectError,
+  saveVersionRequestSchema,
   type ApplyRequest,
   type ApplyResponse,
   type BoardObject,
+  type SaveVersionRequest,
+  type SaveVersionResponse,
 } from '@mirro/shared';
 import type { Logger } from 'pino';
 import { z } from 'zod';
@@ -34,6 +38,8 @@ export const boardNotFound = () => new HttpError(404, 'not_found', 'Board not fo
 export interface InternalService {
   apply(boardId: string, request: ApplyRequest): Promise<ApplyResponse['results']>;
   objects(boardId: string): Promise<BoardObject[]>;
+  saveVersion(boardId: string, request: SaveVersionRequest): Promise<SaveVersionResponse>;
+  commentsChanged(boardId: string, notifyUserIds: string[]): Promise<void>;
   accessChanged(userId: string): Promise<void>;
   closeBoard(boardId: string): Promise<void>;
 }
@@ -110,7 +116,9 @@ export function createInternalHandler(options: {
 
     const [, rawId, action] = /^\/internal\/boards\/([^/]+)\/([a-z]+)$/.exec(path) ?? [];
     const route = `${req.method} ${action}`;
-    if (!['POST apply', 'GET objects', 'POST close'].includes(route)) {
+    if (
+      !['POST apply', 'GET objects', 'POST versions', 'POST comments', 'POST close'].includes(route)
+    ) {
       throw new HttpError(404, 'not_found', 'Not found');
     }
     // Lower case, because the id is also the name of the in-memory document.
@@ -123,6 +131,15 @@ export function createInternalHandler(options: {
     }
     if (route === 'GET objects') {
       return send(res, 200, { objects: await service.objects(id.data) });
+    }
+    if (route === 'POST versions') {
+      const body = await readJson(req, saveVersionRequestSchema);
+      return send(res, 201, await service.saveVersion(id.data, body));
+    }
+    if (route === 'POST comments') {
+      const { notifyUserIds } = await readJson(req, commentsChangedRequestSchema);
+      await service.commentsChanged(id.data, notifyUserIds);
+      return send(res, 204);
     }
     await service.closeBoard(id.data);
     send(res, 204);

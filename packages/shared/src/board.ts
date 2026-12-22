@@ -54,6 +54,18 @@ function nextZ(objects: Y.Map<YObject>): string {
   return next;
 }
 
+/** The object's fields, without optional ones that are present but undefined. */
+const fieldsOf = (object: BoardObject) =>
+  Object.entries(object).filter(([, value]) => value !== undefined);
+
+function toYObject(object: BoardObject): YObject {
+  const map: YObject = new Y.Map();
+  for (const [key, value] of fieldsOf(object)) {
+    map.set(key, key === 'text' ? new Y.Text(object.text) : value);
+  }
+  return map;
+}
+
 export function createObject(
   doc: Y.Doc,
   input: CreateObjectInput,
@@ -88,11 +100,7 @@ export function createObject(
       createdBy,
       createdAt: Date.now(),
     });
-    const map: YObject = new Y.Map();
-    for (const [key, value] of Object.entries(object)) {
-      map.set(key, key === 'text' ? new Y.Text(object.text) : value);
-    }
-    objects.set(objectId, map);
+    objects.set(objectId, toYObject(object));
   }, origin);
 
   return objectId;
@@ -320,5 +328,79 @@ export function reorderObjects(
   doc.transact(() => {
     for (const [id, key] of changes) objects.get(id)?.set('z', key);
   }, origin);
+  return true;
+}
+
+/** The objects stored in an encoded Yjs state, such as a saved version. */
+export function decodeBoardState(state: Uint8Array): BoardObject[] {
+  const doc = new Y.Doc();
+  try {
+    Y.applyUpdate(doc, state);
+    return listObjects(doc);
+  } finally {
+    doc.destroy();
+  }
+}
+
+const samePoints = (a: unknown, b: number[]) =>
+  Array.isArray(a) && a.length === b.length && b.every((value, i) => a[i] === value);
+
+/** The writes that turn a live object into `target`, which has the same type. */
+function fieldChanges(object: YObject, target: BoardObject): (() => void)[] {
+  const wanted = new Map<string, unknown>(fieldsOf(target));
+  const changes: (() => void)[] = [];
+  for (const key of object.keys()) {
+    if (!wanted.has(key)) changes.push(() => object.delete(key));
+  }
+  for (const [key, value] of wanted) {
+    const current = object.get(key);
+    if (key === 'text' && current instanceof Y.Text) {
+      if (current.toString() !== value) changes.push(() => editText(current, value as string));
+    } else if (key === 'text') {
+      changes.push(() => object.set(key, new Y.Text(value as string)));
+    } else if (
+      key === 'points'
+        ? !samePoints(current, value as number[])
+        : !sameValue(current, value as ConnectorEnd | string | number | null)
+    ) {
+      changes.push(() => object.set(key, value));
+    }
+  }
+  return changes;
+}
+
+/**
+ * Makes the board's objects equal to `target` in one forward transaction: history is not rewritten,
+ * so other clients' edits still merge and the whole restore can be undone. Throws
+ * InvalidObjectError before changing anything. Returns false if nothing differed.
+ */
+export function restoreObjects(
+  doc: Y.Doc,
+  target: readonly BoardObject[],
+  origin: unknown,
+): boolean {
+  const wanted = new Map(
+    target.map((object) => {
+      const valid = validate(boardObjectSchema, object);
+      return [valid.id, valid];
+    }),
+  );
+  const objects = getObjectsMap(doc);
+  const changes: (() => void)[] = [];
+
+  for (const id of objects.keys()) {
+    if (!wanted.has(id)) changes.push(() => objects.delete(id));
+  }
+  for (const [id, object] of wanted) {
+    const live = objects.get(id);
+    if (live instanceof Y.Map && live.get('type') === object.type) {
+      changes.push(...fieldChanges(live, object));
+    } else {
+      changes.push(() => objects.set(id, toYObject(object)));
+    }
+  }
+  if (changes.length === 0) return false;
+
+  doc.transact(() => changes.forEach((change) => change()), origin);
   return true;
 }

@@ -81,6 +81,9 @@ describe('authentication and roles', () => {
     `/api/boards/${BOARD}/members`,
     `/api/boards/${BOARD}/share-links`,
     `/api/boards/${BOARD}/objects`,
+    `/api/boards/${BOARD}/versions`,
+    `/api/boards/${BOARD}/comments`,
+    '/api/notifications',
   ])('401 without a valid token on %s', async (url) => {
     const app = makeApp();
     for (const headers of [{}, { authorization: 'Bearer nonsense' }]) {

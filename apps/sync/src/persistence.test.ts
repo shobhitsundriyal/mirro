@@ -1,16 +1,32 @@
 import { Document } from '@hocuspocus/server';
 import pino from 'pino';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as Y from 'yjs';
 
-import { Persistence, type BoardStore } from './persistence.js';
+import {
+  AUTO_VERSION_INTERVAL_MS as INTERVAL,
+  Persistence,
+  type BoardStore,
+  type NewVersion,
+} from './persistence.js';
 
 /** An in-memory store whose appends finish only when the test releases them. */
 function fakeStore() {
   const rows: Uint8Array[] = [];
   const pending: ((outcome?: Error | boolean) => void)[] = [];
+  const versions: NewVersion[] = [];
+  const saves: ((error?: Error) => void)[] = [];
+  const last = { versionAt: new Date() };
   const store: BoardStore & { compactions: number } = {
     compactions: 0,
+    lastVersionAt: async () => last.versionAt,
+    saveVersion: (_boardId, version) =>
+      new Promise((resolve, reject) => {
+        versions.push(version);
+        saves.push((error) =>
+          error ? reject(error) : resolve({ id: 'version', createdAt: new Date() }),
+        );
+      }),
     exists: async () => true,
     load: async () => ({ snapshot: null, updates: [...rows] }),
     append: (_boardId, update) =>
@@ -28,7 +44,7 @@ function fakeStore() {
     pending.shift()!(outcome);
     await tick();
   };
-  return { store, rows, pending, release };
+  return { store, rows, pending, release, versions, saves, last };
 }
 
 const tick = () => new Promise((resolve) => setImmediate(resolve));
@@ -130,6 +146,143 @@ describe('Persistence.flush', () => {
     await flushed;
     await persistence.idle();
     expect(store.compactions).toBe(1);
+  });
+});
+
+describe('automatic versions', () => {
+  afterEach(() => void vi.useRealTimers());
+
+  const stateOf = (keys: string[]) => {
+    const doc = new Y.Doc();
+    for (const key of keys) doc.getMap('m').set(key, true);
+    return Y.encodeStateAsUpdate(doc);
+  };
+
+  const keysOf = (version: NewVersion) => {
+    const doc = new Y.Doc();
+    Y.applyUpdate(doc, version.state);
+    return Object.keys(doc.getMap('m').toJSON()).sort();
+  };
+
+  /** A loaded board whose last version is as old as the clock is advanced. */
+  async function loaded(stored = ['old']) {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const context = setup();
+    if (stored.length > 0) context.rows.push(stateOf(stored));
+    await context.persistence.load(context.document);
+    let edits = 0;
+    const write = async (outcome?: Error) => {
+      context.set(`edit${edits++}`);
+      const flushed = context.persistence.flush(context.document);
+      const settled = outcome ? expect(flushed).rejects.toThrow() : flushed;
+      await context.release(outcome);
+      await settled;
+    };
+    const advance = (ms: number) => vi.setSystemTime(Date.now() + ms);
+    return { ...context, write, advance };
+  }
+
+  it('saves what was stored before the write, once an interval has passed', async () => {
+    const { write, advance, versions, saves } = await loaded();
+    advance(INTERVAL - 1);
+    await write();
+    expect(versions).toHaveLength(0);
+
+    advance(1);
+    await write();
+    expect(versions).toHaveLength(1);
+    expect(versions[0]).toMatchObject({ label: null, createdBy: null });
+    expect(keysOf(versions[0]!)).toEqual(['edit0', 'old']);
+
+    saves[0]!();
+    await write();
+    expect(versions).toHaveLength(1);
+  });
+
+  it('waits for something to be stored, without using up the attempt', async () => {
+    const { write, advance, versions } = await loaded([]);
+    advance(INTERVAL);
+    await write();
+    expect(versions).toHaveLength(0);
+
+    await write();
+    expect(versions.map(keysOf)).toEqual([['edit0']]);
+  });
+
+  it('does not use up the attempt when the write fails', async () => {
+    const { write, advance, versions } = await loaded();
+    advance(INTERVAL);
+    await write(new Error('down'));
+    expect(versions).toHaveLength(0);
+
+    await write();
+    expect(versions.map(keysOf)).toEqual([['old']]);
+  });
+
+  it('takes the age of the last version from the store', async () => {
+    const { persistence, document, set, release, rows, versions, last } = setup();
+    rows.push(stateOf(['old']));
+    last.versionAt = new Date(Date.now() - INTERVAL);
+    await persistence.load(document);
+    set('a');
+    const flushed = persistence.flush(document);
+    await release();
+    await flushed;
+    expect(versions).toHaveLength(1);
+  });
+
+  it('neither delays a flush nor overlaps, and idle() waits for it', async () => {
+    const { persistence, write, advance, versions, saves } = await loaded();
+    advance(INTERVAL);
+    await write();
+    advance(INTERVAL);
+    await write();
+    expect(versions).toHaveLength(1);
+
+    let idle = false;
+    const waiting = persistence.idle().then(() => (idle = true));
+    await tick();
+    expect(idle).toBe(false);
+    saves[0]!();
+    await waiting;
+  });
+
+  it('retries a failed save later, not on the very next write', async () => {
+    const { persistence, write, advance, versions, saves } = await loaded();
+    advance(INTERVAL);
+    await write();
+    saves[0]!(new Error('down'));
+    await persistence.idle();
+
+    await write();
+    expect(versions).toHaveLength(1);
+    advance(INTERVAL / 10);
+    await write();
+    expect(versions).toHaveLength(2);
+  });
+
+  it('stores the write when the read fails, and retries the version later', async () => {
+    const { store, write, advance, versions, rows } = await loaded();
+    const load = vi.spyOn(store, 'load').mockRejectedValueOnce(new Error('down'));
+    advance(INTERVAL);
+    await write();
+    expect(rows).toHaveLength(2);
+
+    await write();
+    expect(load).toHaveBeenCalledTimes(1);
+    advance(INTERVAL / 10);
+    await write();
+    expect(versions).toHaveLength(1);
+  });
+
+  it('counts a named version as the last one', async () => {
+    const { persistence, document, write, advance, versions, saves } = await loaded();
+    advance(INTERVAL);
+    const named = persistence.saveVersion(document, { label: 'v1', createdBy: null });
+    saves[0]!();
+    await named;
+    await write();
+    expect(versions.map((version) => version.label)).toEqual(['v1']);
   });
 });
 

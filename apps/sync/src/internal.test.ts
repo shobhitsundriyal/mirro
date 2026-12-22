@@ -12,6 +12,8 @@ const boardId = '3f2b8c1e-9a4d-4e6f-8b7a-1c2d3e4f5a6b';
 const service = {
   apply: vi.fn<InternalService['apply']>(),
   objects: vi.fn<InternalService['objects']>(),
+  saveVersion: vi.fn<InternalService['saveVersion']>(),
+  commentsChanged: vi.fn<InternalService['commentsChanged']>(),
   accessChanged: vi.fn<InternalService['accessChanged']>(),
   closeBoard: vi.fn<InternalService['closeBoard']>(),
 };
@@ -52,13 +54,25 @@ describe('internal API', () => {
     },
   );
 
-  it('routes the four endpoints', async () => {
+  it('routes every endpoint', async () => {
     service.apply.mockResolvedValue([{ id: 'a', applied: false }]);
     service.objects.mockResolvedValue([]);
 
     const applied = await call(`/boards/${boardId}/apply`, validApply);
     expect(await applied.json()).toEqual({ results: [{ id: 'a', applied: false }] });
     expect(await (await call(`/boards/${boardId}/objects`)).json()).toEqual({ objects: [] });
+    const version = { id: boardId, createdAt: '2026-01-01T00:00:00.000Z' };
+    service.saveVersion.mockResolvedValue(version);
+    const request = { label: 'v1', createdBy: null };
+    const saved = await call(`/boards/${boardId}/versions`, JSON.stringify(request));
+    expect(saved.status).toBe(201);
+    expect(await saved.json()).toEqual(version);
+    expect(service.saveVersion).toHaveBeenCalledWith(boardId, request);
+    expect((await call(`/boards/${boardId}/versions`, '{"label":""}')).status).toBe(400);
+    const comments = JSON.stringify({ notifyUserIds: [boardId] });
+    expect((await call(`/boards/${boardId}/comments`, comments)).status).toBe(204);
+    expect(service.commentsChanged).toHaveBeenCalledWith(boardId, [boardId]);
+    expect((await call(`/boards/${boardId}/comments`, '{}')).status).toBe(400);
     expect((await call(`/boards/${boardId}/close`, '')).status).toBe(204);
     const changed = await call('/access-changed', JSON.stringify({ userId: boardId }));
     expect(changed.status).toBe(204);

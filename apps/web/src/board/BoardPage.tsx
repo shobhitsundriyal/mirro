@@ -2,7 +2,9 @@
 // panel and the keyboard shortcuts. The canvas itself is in Canvas.tsx.
 import {
   OBJECT_VARIANTS,
+  canComment,
   canEdit,
+  canManage,
   listObjects,
   variantSchema,
   type Board,
@@ -11,15 +13,18 @@ import {
   type ReorderDirection,
   type User,
 } from '@mirro/shared';
-import { useEffect, useRef, useState, type CSSProperties } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 
 import { api, ApiError } from '../api';
+import { NotificationBell } from '../NotificationBell';
 import { navigate, Redirect } from '../router';
 import { getSession } from '../session';
 import { ThemeToggle } from '../ThemeToggle';
 import { ui } from '../ui';
 import { Canvas, type Pen, type Pending, type Tool } from './Canvas';
+import { CommentsPanel } from './CommentsPanel';
 import { centreOf } from './geometry';
+import { HistoryPanel, PreviewBanner, RestoreNotice } from './HistoryPanel';
 import {
   arrangeObjects,
   duplicateObjects,
@@ -32,8 +37,12 @@ import {
   updateFields,
 } from './ops';
 import { DEFAULT_PEN_COLOR } from './palette';
+import { pinsOf, type Pin } from './pins';
 import { usePeers, type Peer } from './presence';
+import { ShareDialog } from './ShareDialog';
 import { useBoardSession, type ConnectionStatus } from './useBoardSession';
+import { useCommentLink, useComments, type CommentDraft } from './useComments';
+import { useVersionHistory } from './useVersionHistory';
 
 const TOOLS: { tool: Tool; label: string; key: string }[] = [
   { tool: 'select', label: 'Select', key: 'v' },
@@ -44,7 +53,11 @@ const TOOLS: { tool: Tool; label: string; key: string }[] = [
   { tool: 'frame', label: 'Frame', key: 'f' },
   { tool: 'connector', label: 'Connect', key: 'c' },
   { tool: 'draw', label: 'Pen', key: 'p' },
+  { tool: 'comment', label: 'Comment', key: 'm' },
 ];
+
+/** What someone who may comment but not edit gets. */
+const COMMENTER_TOOLS = TOOLS.filter(({ tool }) => tool === 'select' || tool === 'comment');
 
 const TOOL_BY_KEY = new Map(TOOLS.map((entry) => [entry.key, entry.tool]));
 
@@ -78,6 +91,12 @@ const PEN_SIZES: { variant: Pen['variant']; label: string }[] = [
   { variant: 'marker', label: 'Marker' },
 ];
 
+// Constants, because Canvas republishes the selection whenever the array changes.
+const NO_PEERS: Peer[] = [];
+const NO_SELECTION: string[] = [];
+const NO_PINS: Pin[] = [];
+const ignore = () => {};
+
 export function BoardPage({ boardId }: { boardId: string }) {
   const [board, setBoard] = useState<Board | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -102,18 +121,7 @@ export function BoardPage({ boardId }: { boardId: string }) {
   if (loadError) {
     return (
       <main style={ui.page}>
-        <div style={ui.card}>
-          <p role="alert" style={ui.error}>
-            {loadError}
-          </p>
-          <a
-            href="/"
-            onClick={(e) => (e.preventDefault(), navigate('/'))}
-            style={{ color: 'var(--accent)' }}
-          >
-            Back to boards
-          </a>
-        </div>
+        <NoAccess message={loadError} />
       </main>
     );
   }
@@ -131,9 +139,34 @@ export function BoardPage({ boardId }: { boardId: string }) {
   return <BoardView board={board} user={session.user} token={session.token} />;
 }
 
+/** Why the board cannot be shown, and the way back. */
+function NoAccess({ message }: { message: string }) {
+  return (
+    <div style={ui.card}>
+      <p role="alert" style={ui.error}>
+        {message}
+      </p>
+      <a
+        href="/"
+        onClick={(e) => (e.preventDefault(), navigate('/'))}
+        style={{ color: 'var(--accent)' }}
+      >
+        Back to boards
+      </a>
+    </div>
+  );
+}
+
 function BoardView({ board, user, token }: { board: Board; user: User; token: string }) {
   const { session, objects, status, role } = useBoardSession(board.id, token, user, board.role);
+  // Removed from the board, or it is gone: nothing of it is shown or can be done.
+  const denied = status === 'denied';
   const editable = canEdit(role);
+  const commentable = canComment(role);
+  const manageable = canManage(role);
+  const [sharing, setSharing] = useState(false);
+  // A demoted owner's dialog closes, and must not reopen if they are promoted again.
+  if (sharing && (!manageable || denied)) setSharing(false);
   const peers = usePeers(session?.awareness ?? null);
 
   const [tool, setToolState] = useState<Tool>('select');
@@ -142,17 +175,74 @@ function BoardView({ board, user, token }: { board: Board; user: User; token: st
   const [editingId, setEditingId] = useState<string | null>(null);
   const [pen, setPen] = useState<Pen>({ color: PEN_COLORS[0]!.value, variant: 'default' });
   const clipboard = useRef<BoardObject[]>([]);
+  // What is docked beside the canvas.
+  const [panel, setPanel] = useState<'history' | 'comments' | null>(null);
+  if (panel === 'history' && !editable) setPanel(null);
+  const comments = useComments(board.id, status);
+  const [commentDraft, setCommentDraft] = useState<CommentDraft | null>(null);
+  const [threadId, setThreadId] = useState<string | null>(null);
+  // Placing a draft opens the panel to write it in; leaving the panel drops it.
+  if (commentDraft && !commentable) setCommentDraft(null);
+  else if (commentDraft && panel !== 'comments') setPanel('comments');
+  if (denied && (panel || commentDraft)) {
+    setPanel(null);
+    setCommentDraft(null);
+  }
+  const showPanel = (next: typeof panel) => {
+    setPanel(next);
+    if (next !== 'comments') setCommentDraft(null);
+  };
+  // Bumped by a link, so that a thread already selected is brought into view again.
+  const [revealKey, setRevealKey] = useState(0);
+  useCommentLink((id) => {
+    showPanel('comments');
+    setThreadId(id);
+    setRevealKey((value) => value + 1);
+    // It may be newer than the list in hand.
+    void comments.retry();
+  });
+  const history = useVersionHistory({
+    boardId: board.id,
+    open: panel === 'history',
+    session,
+    role,
+    status,
+  });
+  const { preview } = history;
+  // A preview starts with nothing selected, being typed or half-made.
+  if (preview && (selection.length > 0 || editingId || pending || tool !== 'select')) {
+    setSelection([]);
+    setEditingId(null);
+    setPending(null);
+    setToolState('select');
+  }
 
-  // Changing tool also cancels a half-made connector. The pen starts with nothing selected.
+  // A tool the role no longer allows is put down.
+  if (tool !== 'select' && !editable && !(tool === 'comment' && commentable)) {
+    setToolState('select');
+  }
+  const pins = useMemo(
+    () => pinsOf(comments.threads, threadId, commentDraft),
+    [comments.threads, threadId, commentDraft],
+  );
+
+  // Changing tool also cancels a half-made connector. The pen and the comment tool start with
+  // nothing selected.
   const setTool = (next: Tool) => {
     setToolState(next);
     setPending(null);
-    if (next === 'draw') setSelection([]);
+    if (next === 'draw' || next === 'comment') setSelection([]);
   };
 
   // The selection can only name objects that still exist (remote deletes, undo).
-  const liveSelection = selection.filter((id) => objects.some((object) => object.id === id));
-  const selectedObjects = objects.filter((object) => liveSelection.includes(object.id));
+  const liveSelection = useMemo(() => {
+    const ids = new Set(objects.map((object) => object.id));
+    return selection.filter((id) => ids.has(id));
+  }, [objects, selection]);
+  const selectedObjects = useMemo(() => {
+    const wanted = new Set(liveSelection);
+    return objects.filter((object) => wanted.has(object.id));
+  }, [objects, liveSelection]);
   /** Runs one edit as its own undo step. */
   const step = (edit: () => void) => {
     session?.undoManager.stopCapturing();
@@ -172,7 +262,7 @@ function BoardView({ board, user, token }: { board: Board; user: User; token: st
 
   // Shortcuts. Ignored while typing, and while the text editor is open.
   useEffect(() => {
-    if (!session) return;
+    if (!session || denied) return;
     // Read from the doc at keypress time: the rendered snapshot lags by up to a frame, so
     // quick key presses would all start from the same old positions.
     const liveSelected = () =>
@@ -184,6 +274,11 @@ function BoardView({ board, user, token }: { board: Board; user: User; token: st
         (target instanceof HTMLElement &&
           (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)))
       ) {
+        return;
+      }
+      // A preview is read-only, and the live board behind it must not change unseen.
+      if (preview) {
+        if (event.key === 'Escape') history.back();
         return;
       }
       const mod = event.metaKey || event.ctrlKey;
@@ -227,7 +322,12 @@ function BoardView({ board, user, token }: { board: Board; user: User; token: st
         setSelection([]);
         return;
       }
-      if (!editable) return;
+      if (!editable) {
+        // A commenter has the two tools and nothing else.
+        const picked = COMMENTER_TOOLS.find((entry) => entry.key === key);
+        if (commentable && picked && !event.altKey) setTool(picked.tool);
+        return;
+      }
 
       if ((event.key === 'Delete' || event.key === 'Backspace') && selectedObjects.length > 0) {
         event.preventDefault();
@@ -301,68 +401,157 @@ function BoardView({ board, user, token }: { board: Board; user: User; token: st
         >
           {board.title}
         </strong>
-        {!editable && <span style={chipStyle}>View only</span>}
-        <Presence peers={peers} />
+        {!editable && !denied && (
+          <span style={chipStyle}>{canComment(role) ? 'Can comment' : 'View only'}</span>
+        )}
+        {!denied && <Presence peers={peers} />}
         <ThemeToggle />
+        {editable && !denied && (
+          <button
+            type="button"
+            aria-pressed={panel === 'history'}
+            style={{ ...ui.secondaryButton, ...pressedStyle(panel === 'history') }}
+            onClick={() => showPanel(panel === 'history' ? null : 'history')}
+          >
+            History
+          </button>
+        )}
+        {!denied && (
+          <button
+            type="button"
+            aria-pressed={panel === 'comments'}
+            style={{ ...ui.secondaryButton, ...pressedStyle(panel === 'comments') }}
+            onClick={() => showPanel(panel === 'comments' ? null : 'comments')}
+          >
+            Comments{comments.openCount > 0 && ` (${comments.openCount})`}
+          </button>
+        )}
+        <NotificationBell />
+        {manageable && !denied && (
+          <button type="button" style={shareButtonStyle} onClick={() => setSharing(true)}>
+            Share
+          </button>
+        )}
       </header>
+
+      {sharing && manageable && !denied && (
+        <ShareDialog boardId={board.id} userId={user.id} onClose={() => setSharing(false)} />
+      )}
 
       <StatusBanner status={status} />
 
-      <div style={{ flex: 1, minHeight: 0, position: 'relative' }}>
-        {session ? (
-          <Canvas
-            session={session}
-            objects={objects}
-            peers={peers}
-            editable={editable}
-            tool={editable ? tool : 'select'}
-            pen={pen}
-            onToolDone={() => setTool('select')}
-            pending={pending}
-            onPendingChange={setPending}
-            selection={liveSelection}
-            onSelectionChange={setSelection}
-            editingId={editingId}
-            onEditingChange={setEditingId}
-          />
-        ) : (
-          <p style={{ ...ui.muted, padding: 16 }}>Connecting to the board…</p>
-        )}
+      {denied ? (
+        <main style={{ ...ui.page, flex: 1, minHeight: 0 }}>
+          <NoAccess message="You no longer have access to this board." />
+        </main>
+      ) : (
+        <div style={{ flex: 1, minHeight: 0, display: 'flex' }}>
+          <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column' }}>
+            {preview && (
+              <PreviewBanner
+                version={preview.version}
+                canRestore={status === 'online' && !history.restoring && !history.loadingId}
+                restoring={history.restoring}
+                onRestore={history.restore}
+                onBack={history.back}
+              />
+            )}
+            <div style={{ flex: 1, minHeight: 0, position: 'relative' }}>
+              {session ? (
+                <Canvas
+                  session={session}
+                  objects={preview ? preview.objects : objects}
+                  peers={preview ? NO_PEERS : peers}
+                  editable={editable && !preview}
+                  tool={preview ? 'select' : tool}
+                  pen={pen}
+                  onToolDone={() => setTool('select')}
+                  pending={pending}
+                  onPendingChange={setPending}
+                  selection={preview ? NO_SELECTION : liveSelection}
+                  onSelectionChange={preview ? ignore : setSelection}
+                  editingId={preview ? null : editingId}
+                  onEditingChange={preview ? ignore : setEditingId}
+                  commentable={commentable && !preview}
+                  pins={preview ? NO_PINS : pins}
+                  selectedThreadId={threadId}
+                  revealKey={revealKey}
+                  onDraft={setCommentDraft}
+                  onPinClick={(id) => {
+                    showPanel('comments');
+                    setThreadId(id);
+                  }}
+                />
+              ) : (
+                <p style={{ ...ui.muted, padding: 16 }}>Connecting to the board…</p>
+              )}
 
-        {editable && tool === 'draw' && <PenBar pen={pen} onChange={setPen} />}
+              {/* Laid over the canvas. The properties panel gets what the bars leave, however many
+                rows they wrap to. */}
+              <div style={overlayStyle}>
+                <div style={{ flex: 1, minHeight: 0, position: 'relative' }}>
+                  {editable && !preview && session && selectedObjects.length > 0 && (
+                    <PropertiesPanel
+                      selected={selectedObjects}
+                      objects={objects}
+                      onVariant={(id, variant) => {
+                        const parsed = variantSchema.safeParse(variant);
+                        if (parsed.success) updateFields(session.doc, id, { variant: parsed.data });
+                      }}
+                      onArrange={arrange}
+                      onParents={(changes) => step(() => setParents(session.doc, changes))}
+                      onDelete={deleteSelection}
+                    />
+                  )}
+                </div>
+                <div style={barsStyle}>
+                  {editable && !preview && tool === 'draw' && (
+                    <PenBar pen={pen} onChange={setPen} />
+                  )}
 
-        {editable && (
-          <nav aria-label="Tools" style={toolbarStyle}>
-            {TOOLS.map((entry) => (
-              <button
-                key={entry.tool}
-                type="button"
-                aria-pressed={tool === entry.tool}
-                title={`${entry.label} (${entry.key.toUpperCase()})`}
-                onClick={() => setTool(entry.tool)}
-                style={{ ...ui.secondaryButton, ...pressedStyle(tool === entry.tool) }}
-              >
-                {entry.label}{' '}
-                <span style={{ color: 'var(--faint)' }}>{entry.key.toUpperCase()}</span>
-              </button>
-            ))}
-          </nav>
-        )}
-
-        {editable && session && selectedObjects.length > 0 && (
-          <PropertiesPanel
-            selected={selectedObjects}
-            objects={objects}
-            onVariant={(id, variant) => {
-              const parsed = variantSchema.safeParse(variant);
-              if (parsed.success) updateFields(session.doc, id, { variant: parsed.data });
-            }}
-            onArrange={arrange}
-            onParents={(changes) => step(() => setParents(session.doc, changes))}
-            onDelete={deleteSelection}
-          />
-        )}
-      </div>
+                  {commentable && !preview && (
+                    <nav aria-label="Tools" style={toolbarStyle}>
+                      {(editable ? TOOLS : COMMENTER_TOOLS).map((entry) => (
+                        <button
+                          key={entry.tool}
+                          type="button"
+                          aria-pressed={tool === entry.tool}
+                          title={`${entry.label} (${entry.key.toUpperCase()})`}
+                          onClick={() => setTool(entry.tool)}
+                          style={{ ...ui.secondaryButton, ...pressedStyle(tool === entry.tool) }}
+                        >
+                          {entry.label}{' '}
+                          <span style={{ color: 'var(--faint)' }}>{entry.key.toUpperCase()}</span>
+                        </button>
+                      ))}
+                    </nav>
+                  )}
+                </div>
+              </div>
+              {history.notice && history.notice.session === session && editable && (
+                <RestoreNotice
+                  key={history.notice.id}
+                  notice={history.notice}
+                  onDismiss={history.dismissNotice}
+                />
+              )}
+            </div>
+          </div>
+          {panel === 'history' && <HistoryPanel boardId={board.id} history={history} />}
+          {panel === 'comments' && (
+            <CommentsPanel
+              boardId={board.id}
+              userId={user.id}
+              role={role}
+              comments={comments}
+              selectedThreadId={threadId}
+              onSelectThread={setThreadId}
+              draft={commentDraft}
+              onDraftChange={setCommentDraft}
+            />
+          )}
+        </div>
+      )}
     </div>
   );
 }
@@ -440,17 +629,8 @@ function Presence({ peers }: { peers: Peer[] }) {
 }
 
 function StatusBanner({ status }: { status: ConnectionStatus }) {
-  if (status === 'online' || status === 'connecting') return null;
-  if (status === 'denied') {
-    return (
-      <div
-        role="alert"
-        style={{ ...bannerStyle, background: 'var(--alert-bg)', color: 'var(--alert-text)' }}
-      >
-        You no longer have access to this board.
-      </div>
-    );
-  }
+  // A denied board says so in place of the canvas.
+  if (status !== 'offline') return null;
   return (
     <div
       role="status"
@@ -595,6 +775,12 @@ const headerStyle: CSSProperties = {
   borderBottom: '1px solid var(--border-soft)',
 };
 
+const shareButtonStyle: CSSProperties = {
+  ...ui.primaryButton,
+  fontSize: 14,
+  padding: '6px 14px',
+};
+
 const chipStyle: CSSProperties = {
   fontSize: 12,
   padding: '3px 8px',
@@ -608,12 +794,35 @@ const bannerStyle: CSSProperties = {
   fontSize: 14,
 };
 
-const toolbarStyle: CSSProperties = {
+// Lets clicks through to the canvas everywhere but on what is in it.
+const overlayStyle: CSSProperties = {
   position: 'absolute',
-  left: '50%',
-  bottom: 16,
-  transform: 'translateX(-50%)',
+  inset: 0,
   display: 'flex',
+  flexDirection: 'column',
+  pointerEvents: 'none',
+};
+
+const barsStyle: CSSProperties = {
+  display: 'flex',
+  flexDirection: 'column',
+  alignItems: 'center',
+  gap: 8,
+  padding: '8px 12px 16px',
+};
+
+/** What the toolbar and the pen bar share: no wider than the canvas, wrapping when they must. */
+const barStyle: CSSProperties = {
+  display: 'flex',
+  flexWrap: 'wrap',
+  justifyContent: 'center',
+  maxWidth: '100%',
+  boxSizing: 'border-box',
+  pointerEvents: 'auto',
+};
+
+const toolbarStyle: CSSProperties = {
+  ...barStyle,
   gap: 6,
   padding: 6,
   background: 'var(--surface)',
@@ -622,11 +831,7 @@ const toolbarStyle: CSSProperties = {
 };
 
 const penBarStyle: CSSProperties = {
-  position: 'absolute',
-  left: '50%',
-  bottom: 76,
-  transform: 'translateX(-50%)',
-  display: 'flex',
+  ...barStyle,
   alignItems: 'center',
   gap: 8,
   padding: 8,
@@ -639,12 +844,13 @@ const panelStyle: CSSProperties = {
   position: 'absolute',
   right: 16,
   top: 16,
+  pointerEvents: 'auto',
   width: 180,
   display: 'flex',
   flexDirection: 'column',
   gap: 10,
   padding: 12,
-  maxHeight: 'calc(100% - 32px)',
+  maxHeight: 'calc(100% - 16px)',
   boxSizing: 'border-box',
   overflowY: 'auto',
   background: 'var(--surface)',

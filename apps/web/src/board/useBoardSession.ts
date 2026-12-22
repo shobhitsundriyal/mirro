@@ -1,19 +1,15 @@
 // One board, as this browser sees it: a Y.Doc synced over Hocuspocus, cached in IndexedDB for
 // offline use, with awareness (presence) and a per-user undo stack.
 import { HocuspocusProvider } from '@hocuspocus/provider';
-import {
-  getObjectsMap,
-  listObjects,
-  statelessMessageSchema,
-  type BoardObject,
-  type Role,
-} from '@mirro/shared';
+import { getObjectsMap, statelessMessageSchema, type BoardObject, type Role } from '@mirro/shared';
 import { useEffect, useRef, useState } from 'react';
 import { Awareness } from 'y-protocols/awareness';
 import { IndexeddbPersistence } from 'y-indexeddb';
 import * as Y from 'yjs';
 
 import { env } from '../env';
+import { emitLive } from '../live';
+import { createObjectStore } from './object-store';
 import { LOCAL_ORIGIN } from './ops';
 
 export type ConnectionStatus = 'connecting' | 'online' | 'offline' | 'denied';
@@ -78,9 +74,13 @@ export interface UseBoardSession {
   role: Role;
 }
 
+/** A reset sooner than this after the last one is a repeat, and waits longer. */
+const RESET_WINDOW_MS = 30_000;
+
 /**
  * Opens the board. A role change from the server drops this browser's local copy and syncs
  * again, so edits made while read-only cannot sit in the doc, or be uploaded after a promotion.
+ * A removed member's copy is dropped for good.
  */
 export function useBoardSession(
   boardId: string,
@@ -127,15 +127,18 @@ export function useBoardSession(
       let frame = 0;
       const refresh = () => {
         frame = 0;
-        setObjects(listObjects(doc));
+        setObjects(store.snapshot());
       };
       const schedule = () => {
         if (!frame) frame = requestAnimationFrame(refresh);
       };
-      objectsMap.observeDeep(schedule);
+      const store = createObjectStore(doc, schedule);
       void persistence.whenSynced.then(schedule);
 
       let denied = false;
+      let resetTimer = 0;
+      let resetDelay = 0;
+      let resetAt = -Infinity;
 
       const provider = new HocuspocusProvider({
         url: env.VITE_SYNC_URL,
@@ -160,26 +163,63 @@ export function useBoardSession(
           denied = true;
           if (!disposed) setStatus('denied');
         },
+        // The server's reason for letting go of this board. The socket stays open, and the
+        // provider would otherwise stay silently detached.
+        onClose: ({ event }) => {
+          if (disposed || denied) return;
+          if (event.reason === 'Forbidden') revoke();
+          else if (event.reason === 'Reset Connection') reconnect();
+        },
         onStateless: ({ payload }) => {
           const message = parseStateless(payload);
-          if (!message || message.type !== 'role' || disposed) return;
+          if (!message || disposed) return;
+          if (message.type === 'comments') return emitLive({ type: 'comments', boardId });
+          if (message.type === 'notification') return emitLive({ type: 'notification' });
           resetLocal.current = true;
           setRole(message.role);
           setGeneration((value) => value + 1);
         },
       });
 
+      /** Stops the socket, and any reconnecting, at once. */
+      const dropSocket = (reason: string) => {
+        window.clearTimeout(resetTimer);
+        provider.disconnect();
+        // The socket's close event can be very late, or never come with no network, and until it
+        // arrives connect() does nothing. Close it now, as the provider does for a dead one.
+        provider.configuration.websocketProvider.onClose({
+          event: new CloseEvent('close', { code: 4408, reason }),
+        });
+        provider.onClose();
+      };
+
+      /** Removed from the board: nothing of it stays here, or gets uploaded if added again. */
+      const revoke = () => {
+        denied = true;
+        setStatus('denied');
+        dropSocket('forbidden');
+        // Destroyed first, so that nothing is written after the delete.
+        void persistence.destroy().then(() => deleteLocalCopy(dbName));
+      };
+
+      /** Connects again, so that the server decides: a deleted board then fails to authenticate. */
+      const reconnect = () => {
+        const now = Date.now();
+        // At once the first time, then backing off, in case the reset keeps coming.
+        resetDelay =
+          now - resetAt < RESET_WINDOW_MS
+            ? Math.min(Math.max(1000, resetDelay * 2), RESET_WINDOW_MS)
+            : 0;
+        resetAt = now + resetDelay;
+        dropSocket('reset');
+        resetTimer = window.setTimeout(() => void provider.connect(), resetDelay);
+      };
+
       // The socket only notices a lost network after a long timeout, and retries with a long
       // backoff. The browser knows both sooner.
       const goOffline = () => {
         if (disposed || denied) return;
-        provider.disconnect();
-        // With no network the socket's close event can be very late, and until it arrives
-        // connect() does nothing. Close it now, as the provider does for a dead connection.
-        provider.configuration.websocketProvider.onClose({
-          event: new CloseEvent('close', { code: 4408, reason: 'offline' }),
-        });
-        provider.onClose();
+        dropSocket('offline');
         setStatus((current) => (current === 'denied' ? current : 'offline'));
       };
       const goOnline = () => {
@@ -193,10 +233,11 @@ export function useBoardSession(
       schedule();
 
       dispose = async () => {
+        window.clearTimeout(resetTimer);
         window.removeEventListener('offline', goOffline);
         window.removeEventListener('online', goOnline);
         undoManager.destroy();
-        objectsMap.unobserveDeep(schedule);
+        store.destroy();
         if (frame) cancelAnimationFrame(frame);
         provider.destroy();
         awareness.destroy();

@@ -50,6 +50,8 @@ describe('statelessMessageSchema', () => {
   it('accepts a role message and rejects owner-less garbage', () => {
     expect(statelessMessageSchema.safeParse({ type: 'role', role: 'editor' }).success).toBe(true);
     expect(statelessMessageSchema.safeParse({ type: 'role', role: 'root' }).success).toBe(false);
+    expect(statelessMessageSchema.safeParse({ type: 'comments' }).success).toBe(true);
+    expect(statelessMessageSchema.safeParse({ type: 'notification' }).success).toBe(true);
     expect(statelessMessageSchema.safeParse({ type: 'ping' }).success).toBe(false);
   });
 });

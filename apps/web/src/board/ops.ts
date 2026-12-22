@@ -6,6 +6,7 @@ import {
   getObjectsMap,
   listObjects,
   reorderObjects,
+  restoreObjects,
   updateObject,
   type BoardObject,
   type CreateObjectInput,
@@ -286,4 +287,9 @@ export function duplicateObjects(
   }, LOCAL_ORIGIN);
 
   return created;
+}
+
+/** Puts a saved version back as the user's own edit, so it can be undone. False if nothing differed. */
+export function restoreBoard(doc: Y.Doc, objects: readonly BoardObject[]): boolean {
+  return restoreObjects(doc, objects, LOCAL_ORIGIN);
 }

@@ -42,6 +42,7 @@ pnpm dev
 | `pnpm lint`                         | ESLint for the whole repo                             |
 | `pnpm test`                         | Run tests                                             |
 | `pnpm test:integration`             | API + sync + Postgres tests; needs `pnpm infra:up`    |
+| `pnpm seed:board`                   | Create a 2,000-object board and print a share link    |
 | `pnpm format` / `pnpm format:check` | Prettier write or check                               |
 
 ## Deploying

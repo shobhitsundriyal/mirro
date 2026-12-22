@@ -8,6 +8,7 @@ import {
   type BoardObject,
   type CreateObjectInput,
   type Role,
+  type StatelessMessage,
   type UpdateObjectInput,
 } from '@mirro/shared';
 import * as Y from 'yjs';
@@ -30,6 +31,7 @@ export const sticky = (
 
 export function connect(url: string, boardId: string, token: string, doc = new Y.Doc()) {
   const roles: Role[] = [];
+  const messages: StatelessMessage[] = [];
   const closes: string[] = [];
   let settle: (outcome: 'synced' | 'denied') => void = () => {};
   const outcome = new Promise<'synced' | 'denied'>((resolve) => (settle = resolve));
@@ -43,7 +45,9 @@ export function connect(url: string, boardId: string, token: string, doc = new Y
     onAuthenticationFailed: () => settle('denied'),
     onClose: ({ event }) => closes.push(event.reason),
     onStateless: ({ payload }) => {
-      roles.push(shape(statelessMessageSchema, JSON.parse(payload)).role);
+      const message = shape(statelessMessageSchema, JSON.parse(payload));
+      messages.push(message);
+      if (message.type === 'role') roles.push(message.role);
     },
   });
   let destroyed = false;
@@ -52,6 +56,7 @@ export function connect(url: string, boardId: string, token: string, doc = new Y
     doc,
     provider,
     roles,
+    messages,
     closes,
     outcome,
     objects: (): BoardObject[] => listObjects(doc),

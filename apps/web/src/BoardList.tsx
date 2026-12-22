@@ -3,6 +3,7 @@ import { hasRole, nameSchema, titleSchema, type Board, type Workspace } from '@m
 
 import { api, ApiError } from './api';
 import { HealthChip } from './HealthChip';
+import { NotificationBell } from './NotificationBell';
 import { navigate } from './router';
 import { clearSession, getSession } from './session';
 import { ThemeToggle } from './ThemeToggle';
@@ -133,6 +134,7 @@ export function BoardList() {
             <p style={ui.muted}>{user ? `Signed in as ${user.name}` : ''}</p>
           </div>
           <div style={{ display: 'flex', gap: 8 }}>
+            <NotificationBell />
             <ThemeToggle />
             <button
               type="button"
