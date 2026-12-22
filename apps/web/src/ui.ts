@@ -1,0 +1,76 @@
+// Shared inline styles for the screens around the canvas. The canvas itself is Konva.
+import type { CSSProperties } from 'react';
+
+const font = 'system-ui, -apple-system, "Segoe UI", sans-serif';
+
+export const ui = {
+  page: {
+    minHeight: '100%',
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    fontFamily: font,
+    color: '#1f2937',
+    padding: 24,
+    boxSizing: 'border-box',
+  } satisfies CSSProperties,
+  card: {
+    width: '100%',
+    maxWidth: 380,
+    background: '#ffffff',
+    borderRadius: 12,
+    boxShadow: '0 4px 18px rgba(15, 23, 42, 0.12)',
+    padding: 28,
+    display: 'flex',
+    flexDirection: 'column',
+    gap: 12,
+    boxSizing: 'border-box',
+  } satisfies CSSProperties,
+  heading: { margin: 0, fontSize: 24 } satisfies CSSProperties,
+  muted: { margin: 0, color: '#6b7280', fontSize: 14 } satisfies CSSProperties,
+  label: {
+    display: 'flex',
+    flexDirection: 'column',
+    gap: 4,
+    fontSize: 13,
+    color: '#374151',
+  } satisfies CSSProperties,
+  input: {
+    font: 'inherit',
+    fontSize: 15,
+    padding: '8px 10px',
+    border: '1px solid #d1d5db',
+    borderRadius: 8,
+  } satisfies CSSProperties,
+  primaryButton: {
+    font: 'inherit',
+    fontSize: 15,
+    padding: '9px 12px',
+    border: 'none',
+    borderRadius: 8,
+    background: '#2563eb',
+    color: '#ffffff',
+    cursor: 'pointer',
+  } satisfies CSSProperties,
+  secondaryButton: {
+    font: 'inherit',
+    fontSize: 14,
+    padding: '6px 10px',
+    border: '1px solid #d1d5db',
+    borderRadius: 8,
+    background: '#ffffff',
+    color: '#374151',
+    cursor: 'pointer',
+  } satisfies CSSProperties,
+  linkButton: {
+    font: 'inherit',
+    fontSize: 13,
+    border: 'none',
+    background: 'none',
+    color: '#2563eb',
+    cursor: 'pointer',
+    padding: 0,
+    alignSelf: 'flex-start',
+  } satisfies CSSProperties,
+  error: { margin: 0, color: '#b91c1c', fontSize: 14 } satisfies CSSProperties,
+} as const;

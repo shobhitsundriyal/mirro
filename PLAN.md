@@ -304,5 +304,5 @@ Enabled only when `EVAL_HOOKS=1`.
 - [ ] Choose the LLM provider and model for the AI worker (start of S4)
 - [ ] Choose the deployment host (S2.5)
 - [x] Create the public GitHub repo (https://github.com/shobhitsundriyal/mirro)
-- [ ] S2: when sync sends a `{type:'role'}` message, the web client must drop its local doc and resync. Otherwise edits made while read-only stay stuck, or get uploaded after a promotion
+- [x] S2: when sync sends a `{type:'role'}` message, the web client must drop its local doc and resync. Otherwise edits made while read-only stay stuck, or get uploaded after a promotion
 - [ ] S2.5: set Fastify `trustProxy` for the chosen host. The login rate limit is per IP, so behind a proxy all users would share one bucket
