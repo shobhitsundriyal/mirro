@@ -10,6 +10,7 @@ import { authRoutes } from './routes/auth.js';
 import { boardRoutes } from './routes/boards.js';
 import { commentRoutes } from './routes/comments.js';
 import { evalRoutes } from './routes/eval.js';
+import { inviteRoutes } from './routes/invites.js';
 import { memberRoutes } from './routes/members.js';
 import { notificationRoutes } from './routes/notifications.js';
 import { shareLinkRoutes } from './routes/share-links.js';
@@ -125,6 +126,7 @@ export function buildApp(deps: AppDeps) {
   app.register(workspaceRoutes, prefixed);
   app.register(boardRoutes, prefixed);
   app.register(memberRoutes, prefixed);
+  app.register(inviteRoutes, prefixed);
   app.register(shareLinkRoutes, prefixed);
   app.register(versionRoutes, prefixed);
   app.register(commentRoutes, prefixed);

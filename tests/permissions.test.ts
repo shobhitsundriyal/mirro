@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import {
   boardSchema,
   errorResponseSchema,
+  inviteSchema,
   memberSchema,
   shareLinkSchema,
   type Role,
@@ -24,6 +25,7 @@ let team: Team;
 let target: TestUser;
 let objectId: string;
 let shareToken: string;
+let inviteId: string;
 const actors: [string, string | undefined, Actor][] = [];
 
 beforeAll(async () => {
@@ -38,6 +40,11 @@ beforeAll(async () => {
     body: { role: 'viewer' },
   });
   shareToken = link.token;
+  const invite = await stack.ok(inviteSchema, 'POST', `/boards/${boardId}/members`, {
+    token: owner.token,
+    body: { email: `pending-${randomUUID()}@example.com`, role: 'viewer' },
+  });
+  inviteId = invite.id;
 
   actors.push(
     ['no token', undefined, 'anonymous'],
@@ -153,6 +160,25 @@ const actions: Action[] = [
     send('DELETE', () => `${board()}/members/${target.id}`),
   ),
   action(
+    'list invites',
+    'owner',
+    200,
+    send('GET', () => `${board()}/invites`),
+  ),
+  action(
+    'invite an email without an account',
+    'owner',
+    202,
+    send(
+      'POST',
+      () => `${board()}/members`,
+      () => ({ email: 'matrix-invitee@example.com', role: 'viewer' }),
+    ),
+  ),
+  action('remove an invite', 'owner', 204, (token) =>
+    stack.request('DELETE', `${board()}/invites/${inviteId}`, { token }),
+  ),
+  action(
     'list share links',
     'owner',
     200,
@@ -184,6 +210,7 @@ async function observable() {
     board: await stack.ok(boardSchema, 'GET', board(), { token }),
     members: await stack.ok(z.array(memberSchema), 'GET', `${board()}/members`, { token }),
     links: await stack.ok(z.array(shareLinkSchema), 'GET', `${board()}/share-links`, { token }),
+    invites: await stack.ok(z.array(inviteSchema), 'GET', `${board()}/invites`, { token }),
   };
 }
 

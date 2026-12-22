@@ -1,7 +1,15 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { hasRole, nameSchema, titleSchema, type Board, type Workspace } from '@mirro/shared';
+import {
+  hasRole,
+  MAX_BOARDS_PER_WORKSPACE,
+  nameSchema,
+  titleSchema,
+  type Board,
+  type Workspace,
+} from '@mirro/shared';
 
 import { api, ApiError } from './api';
+import { ShareDialog } from './board/ShareDialog';
 import { HealthChip } from './HealthChip';
 import { NotificationBell } from './NotificationBell';
 import { navigate } from './router';
@@ -38,6 +46,7 @@ export function BoardList() {
   const [newOpen, setNewOpen] = useState(false);
   const [newName, setNewName] = useState('');
   const [creatingWorkspace, setCreatingWorkspace] = useState(false);
+  const [membersOpen, setMembersOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const user = getSession()?.user;
 
@@ -45,6 +54,8 @@ export function BoardList() {
   const canCreate = selected !== null && hasRole(selected.role, 'editor');
   const memberIds = new Set(workspaces?.map((w) => w.id));
   const boardsHere = boards?.filter((b) => b.workspaceId === selectedId) ?? null;
+  // The server refuses more, so the form is not offered. False until the boards have loaded.
+  const isFull = (boardsHere?.length ?? 0) >= MAX_BOARDS_PER_WORKSPACE;
   // Boards from workspaces the user only has board access to.
   const shared = boards?.filter((b) => !memberIds.has(b.workspaceId)) ?? [];
 
@@ -167,6 +178,11 @@ export function BoardList() {
             <button type="button" style={ui.secondaryButton} onClick={() => setNewOpen(!newOpen)}>
               New workspace
             </button>
+            {selected?.role === 'owner' && (
+              <button type="button" style={ui.secondaryButton} onClick={() => setMembersOpen(true)}>
+                Members
+              </button>
+            )}
           </div>
         )}
 
@@ -190,7 +206,13 @@ export function BoardList() {
         )}
 
         {selected &&
-          (canCreate ? (
+          (!canCreate ? (
+            <p style={ui.muted}>You can only view boards in this workspace.</p>
+          ) : isFull ? (
+            <p style={ui.muted}>
+              This workspace has reached its limit of {MAX_BOARDS_PER_WORKSPACE} boards.
+            </p>
+          ) : (
             <form onSubmit={createBoard} style={{ display: 'flex', gap: 8 }}>
               <input
                 aria-label="New board title"
@@ -204,8 +226,6 @@ export function BoardList() {
                 Create board
               </button>
             </form>
-          ) : (
-            <p style={ui.muted}>You can only view boards in this workspace.</p>
           ))}
 
         {error && (
@@ -230,6 +250,13 @@ export function BoardList() {
           </>
         )}
       </div>
+      {membersOpen && selected && user && (
+        <ShareDialog
+          scope={{ kind: 'workspace', id: selected.id }}
+          userId={user.id}
+          onClose={() => setMembersOpen(false)}
+        />
+      )}
       <HealthChip />
     </main>
   );

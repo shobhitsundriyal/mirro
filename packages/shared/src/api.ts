@@ -34,6 +34,16 @@ export const authResponseSchema = z.object({
 });
 export type AuthResponse = z.infer<typeof authResponseSchema>;
 
+/** Keeps one workspace from growing without end. */
+export const MAX_BOARDS_PER_WORKSPACE = 5;
+/** How many workspaces a person may own on top of the default one made at signup. */
+export const MAX_EXTRA_WORKSPACES = 3;
+/**
+ * People in one workspace besides its creator. Counts everyone with access to the workspace or
+ * to any of its boards, plus invited emails that have not signed up yet, each person once.
+ */
+export const MAX_WORKSPACE_MEMBERS = 20;
+
 export const workspaceSchema = z.object({
   id: z.uuid(),
   name: z.string(),
@@ -77,6 +87,15 @@ export const addMemberBodySchema = z.object({
   role: roleSchema,
 });
 export type AddMemberBody = z.infer<typeof addMemberBodySchema>;
+
+/** An email that was given access before it had an account. Signing up with it grants the role. */
+export const inviteSchema = z.object({
+  id: z.uuid(),
+  email: z.string(),
+  role: roleSchema,
+  createdAt: z.string(),
+});
+export type Invite = z.infer<typeof inviteSchema>;
 
 export const updateMemberBodySchema = z.object({ role: roleSchema });
 export type UpdateMemberBody = z.infer<typeof updateMemberBodySchema>;

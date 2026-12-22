@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { users, workspaceMembers, workspaces } from '@mirro/db';
+import { boardMembers, invites, users, workspaceMembers, workspaces } from '@mirro/db';
 import { authResponseSchema, loginBodySchema, signupBodySchema, userSchema } from '@mirro/shared';
 import { signToken } from '@mirro/shared/token';
 import { hash, verify } from '@node-rs/argon2';
@@ -7,6 +7,7 @@ import { DrizzleQueryError, eq } from 'drizzle-orm';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { HttpError } from '../errors.js';
 import { emailIs, type RouteContext } from './context.js';
+import { lockEmail } from './seats.js';
 
 const isUniqueViolation = (error: unknown) =>
   error instanceof DrizzleQueryError &&
@@ -29,6 +30,8 @@ export const authRoutes: FastifyPluginAsyncZod<RouteContext & { rateLimitMax: nu
       let user;
       try {
         user = await db.transaction(async (tx) => {
+          // So that no invite can be stored for this email while the account is being made.
+          await lockEmail(tx, email);
           const [created] = await tx
             .insert(users)
             .values({ email, name, passwordHash })
@@ -40,6 +43,15 @@ export const authRoutes: FastifyPluginAsyncZod<RouteContext & { rateLimitMax: nu
           await tx
             .insert(workspaceMembers)
             .values({ workspaceId: workspace!.id, userId: created!.id, role: 'owner' });
+          // Invites already hold their place under the member limit, so none is checked here.
+          const claimed = await tx.delete(invites).where(eq(invites.email, email)).returning();
+          for (const { workspaceId, boardId, role } of claimed) {
+            if (boardId) {
+              await tx.insert(boardMembers).values({ boardId, userId: created!.id, role });
+            } else {
+              await tx.insert(workspaceMembers).values({ workspaceId, userId: created!.id, role });
+            }
+          }
           return created!;
         });
       } catch (error) {

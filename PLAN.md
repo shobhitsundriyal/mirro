@@ -141,6 +141,7 @@ workspace_members(workspace_id, user_id, role)
 boards(id, workspace_id, title, created_by)
 board_members(board_id, user_id, role)                         -- owner|editor|commenter|viewer
 share_links(token, board_id, role, expires_at, revoked)
+invites(id, workspace_id, board_id, email, role, created_at)    -- no account yet; board_id null = whole workspace
 board_snapshots(board_id, seq_upto, state bytea, created_at)   -- latest compacted state
 board_updates(id bigserial, board_id, update bytea, created_at) -- incremental Yjs updates
 board_versions(id, board_id, label, state bytea, created_by, created_at) -- history points

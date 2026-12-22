@@ -435,7 +435,11 @@ function BoardView({ board, user, token }: { board: Board; user: User; token: st
       </header>
 
       {sharing && manageable && !denied && (
-        <ShareDialog boardId={board.id} userId={user.id} onClose={() => setSharing(false)} />
+        <ShareDialog
+          scope={{ kind: 'board', id: board.id }}
+          userId={user.id}
+          onClose={() => setSharing(false)}
+        />
       )}
 
       <StatusBanner status={status} />

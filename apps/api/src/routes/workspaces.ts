@@ -2,9 +2,12 @@ import { users, workspaceMembers, workspaces } from '@mirro/db';
 import {
   addMemberBodySchema,
   createWorkspaceBodySchema,
+  inviteSchema,
+  MAX_EXTRA_WORKSPACES,
   memberSchema,
   updateMemberBodySchema,
   workspaceSchema,
+  type Member,
 } from '@mirro/shared';
 import { and, asc, eq, isNotNull, or } from 'drizzle-orm';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
@@ -12,6 +15,8 @@ import { z } from 'zod';
 import { HttpError } from '../errors.js';
 import { idParamsSchema } from '../plugins/auth.js';
 import { notifyAccessChanged, userByEmail, type RouteContext } from './context.js';
+import { storeInvite } from './invites.js';
+import { lockEmail, takeSeat } from './seats.js';
 
 const memberParamsSchema = z.object({ id: z.uuid(), userId: z.uuid() });
 
@@ -71,6 +76,22 @@ export const workspaceRoutes: FastifyPluginAsyncZod<RouteContext> = async (
     async (request, reply) => {
       const { name } = request.body;
       const id = await db.transaction(async (tx) => {
+        // Locked so that two parallel requests cannot both take the last place.
+        const [caller] = await tx
+          .select({ id: users.id })
+          .from(users)
+          .where(eq(users.id, request.userId))
+          .for('no key update');
+        if (!caller) throw new HttpError(401, 'Authentication required');
+        // Owned, not the member role: being made an owner of someone else's does not count.
+        const owned = await tx.$count(workspaces, eq(workspaces.ownerId, request.userId));
+        // The extra one is the default workspace.
+        if (owned >= 1 + MAX_EXTRA_WORKSPACES) {
+          throw new HttpError(
+            409,
+            `You can create at most ${MAX_EXTRA_WORKSPACES} workspaces besides your default one`,
+          );
+        }
         const [workspace] = await tx
           .insert(workspaces)
           .values({ name, ownerId: request.userId })
@@ -115,23 +136,38 @@ export const workspaceRoutes: FastifyPluginAsyncZod<RouteContext> = async (
       schema: {
         params: idParamsSchema,
         body: addMemberBodySchema,
-        response: { 201: memberSchema },
+        response: { 201: memberSchema, 202: inviteSchema },
       },
     },
     async (request, reply) => {
       const { email, role } = request.body;
-      const user = await userByEmail(db, email);
-      const isOwner = user.userId === (await ownerOf(request.params.id));
-      const added = isOwner
-        ? []
-        : await db
-            .insert(workspaceMembers)
-            .values({ workspaceId: request.params.id, userId: user.userId, role })
-            .onConflictDoNothing()
-            .returning();
-      if (added.length === 0) throw new HttpError(409, 'Already a member');
-      await notifyAccessChanged(sync, request, user.userId);
-      return reply.code(201).send({ ...user, role });
+      const workspaceId = request.params.id;
+      const result = await db.transaction(async (tx) => {
+        await lockEmail(tx, email);
+        const user = await userByEmail(tx, email);
+        if (!user) {
+          return { invite: await storeInvite(tx, { workspaceId, boardId: null, email, role }) };
+        }
+        // takeSeat locks the workspace, and lets its creator through without a place.
+        await takeSeat(tx, workspaceId, { userId: user.userId });
+        const [workspace] = await tx
+          .select({ ownerId: workspaces.ownerId })
+          .from(workspaces)
+          .where(eq(workspaces.id, workspaceId));
+        const added =
+          user.userId === workspace?.ownerId
+            ? []
+            : await tx
+                .insert(workspaceMembers)
+                .values({ workspaceId, userId: user.userId, role })
+                .onConflictDoNothing()
+                .returning();
+        if (added.length === 0) throw new HttpError(409, 'Already a member');
+        return { member: { ...user, role } satisfies Member };
+      });
+      if (!result.member) return reply.code(202).send(result.invite);
+      await notifyAccessChanged(sync, request, result.member.userId);
+      return reply.code(201).send(result.member);
     },
   );
 

@@ -17,6 +17,7 @@ import {
   primaryKey,
   text,
   timestamp,
+  unique,
   uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core';
@@ -122,6 +123,31 @@ export const shareLinks = pgTable(
   (t) => [
     index('share_links_board_idx').on(t.boardId),
     check('share_links_role_not_owner', sql`${t.role} <> 'owner'`),
+  ],
+);
+
+// Access given to an email that has no account yet. Signing up with it turns these into
+// memberships, so there is no link or token that someone else could use.
+export const invites = pgTable(
+  'invites',
+  {
+    id: id(),
+    workspaceId: uuid('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    /** Null for an invite to the whole workspace. */
+    boardId: uuid('board_id').references(() => boards.id, { onDelete: 'cascade' }),
+    /** Normalised by `emailSchema`, so lower case. */
+    email: text('email').notNull(),
+    role: boardRole('role').notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    unique('invites_workspace_board_email_unique')
+      .on(t.workspaceId, t.boardId, t.email)
+      .nullsNotDistinct(),
+    index('invites_email_idx').on(t.email),
+    index('invites_board_idx').on(t.boardId),
   ],
 );
 
@@ -245,6 +271,8 @@ export type Board = typeof boards.$inferSelect;
 export type NewBoard = typeof boards.$inferInsert;
 export type BoardMember = typeof boardMembers.$inferSelect;
 export type NewBoardMember = typeof boardMembers.$inferInsert;
+export type Invite = typeof invites.$inferSelect;
+export type NewInvite = typeof invites.$inferInsert;
 export type ShareLink = typeof shareLinks.$inferSelect;
 export type NewShareLink = typeof shareLinks.$inferInsert;
 export type BoardSnapshot = typeof boardSnapshots.$inferSelect;

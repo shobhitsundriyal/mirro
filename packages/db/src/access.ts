@@ -68,7 +68,8 @@ export async function getBoardRole(db: Db, userId: string, boardId: string): Pro
 }
 
 export async function getWorkspaceRole(
-  db: Db,
+  // Also takes a transaction.
+  db: Pick<Db, 'select'>,
   userId: string,
   workspaceId: string,
 ): Promise<{ exists: boolean; role: Role | null }> {

@@ -10,6 +10,7 @@ import {
   boardSchema,
   createBoardBodySchema,
   hasRole,
+  MAX_BOARDS_PER_WORKSPACE,
   updateBoardBodySchema,
   type Role,
 } from '@mirro/shared';
@@ -105,6 +106,19 @@ export const boardRoutes: FastifyPluginAsyncZod<RouteContext> = async (app, { db
         throw new HttpError(403, 'You do not have permission to do this');
       }
       const board = await db.transaction(async (tx) => {
+        // Locked so that two parallel requests cannot both take the last place.
+        await tx
+          .select({ id: workspaces.id })
+          .from(workspaces)
+          .where(eq(workspaces.id, workspaceId))
+          .for('no key update');
+        const count = await tx.$count(boards, eq(boards.workspaceId, workspaceId));
+        if (count >= MAX_BOARDS_PER_WORKSPACE) {
+          throw new HttpError(
+            409,
+            `A workspace can have at most ${MAX_BOARDS_PER_WORKSPACE} boards`,
+          );
+        }
         const [created] = await tx
           .insert(boards)
           .values({ workspaceId, title, createdBy: request.userId })

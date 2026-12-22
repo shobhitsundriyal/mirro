@@ -1,7 +1,9 @@
-// Who can open the board: people added by email, and share links. Only owners see this.
+// Who can open a board or a workspace: people added by email, invites still waiting for a
+// sign-up, and, for a board, share links. Only owners see this.
 import {
   addMemberBodySchema,
   shareLinkRoleSchema,
+  type Invite,
   type Member,
   type ShareLink,
   type ShareLinkRole,
@@ -16,7 +18,7 @@ import {
   type ReactNode,
 } from 'react';
 
-import { api, ApiError } from '../api';
+import { api, ApiError, type Scope } from '../api';
 import { ui } from '../ui';
 
 const ROLE_LABELS: Record<ShareLinkRole, string> = {
@@ -44,11 +46,11 @@ function useAlive() {
 }
 
 export function ShareDialog({
-  boardId,
+  scope,
   userId,
   onClose,
 }: {
-  boardId: string;
+  scope: Scope;
   userId: string;
   onClose: () => void;
 }) {
@@ -56,7 +58,11 @@ export function ShareDialog({
   const pressedBackdrop = useRef(false);
   const titleId = useId();
   const alive = useAlive();
+  // Taken apart, because callers pass a new object on every render.
+  const { kind, id } = scope;
+  const isBoard = kind === 'board';
   const [members, setMembers] = useState<Member[] | null>(null);
+  const [invites, setInvites] = useState<Invite[] | null>(null);
   const [links, setLinks] = useState<ShareLink[] | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
@@ -81,10 +87,17 @@ export function ShareDialog({
 
   useEffect(() => {
     let active = true;
-    Promise.all([api.members(boardId), api.shareLinks(boardId)])
-      .then(([loadedMembers, loadedLinks]) => {
+    const target = { kind, id };
+    Promise.all([
+      api.members(target),
+      api.invites(target),
+      // Only boards have share links.
+      kind === 'board' ? api.shareLinks(id) : [],
+    ])
+      .then(([loadedMembers, loadedInvites, loadedLinks]) => {
         if (!active) return;
         setMembers(loadedMembers);
+        setInvites(loadedInvites);
         setLinks(loadedLinks.filter(isActive));
       })
       .catch((err: unknown) => {
@@ -93,12 +106,17 @@ export function ShareDialog({
     return () => {
       active = false;
     };
-  }, [boardId, attempt]);
+  }, [kind, id, attempt]);
 
   const reloadMembers = async () => {
-    const loaded = await api.members(boardId);
+    const loaded = await api.members(scope);
     if (alive.current) setMembers(loaded);
     return loaded;
+  };
+
+  const reloadPeople = async () => {
+    const [, loaded] = await Promise.all([reloadMembers(), api.invites(scope)]);
+    if (alive.current) setInvites(loaded);
   };
 
   return (
@@ -121,12 +139,14 @@ export function ShareDialog({
       <div style={contentStyle}>
         <div style={lineStyle}>
           <h2 id={titleId} style={{ ...ui.heading, fontSize: 20, flex: 1 }}>
-            Share board
+            {isBoard ? 'Share board' : 'Workspace members'}
           </h2>
           <button type="button" style={ui.secondaryButton} onClick={() => dialog.current?.close()}>
             Close
           </button>
         </div>
+
+        {!isBoard && <p style={ui.muted}>Members can open every board in this workspace.</p>}
 
         {loadError ? (
           <>
@@ -144,17 +164,17 @@ export function ShareDialog({
               Try again
             </button>
           </>
-        ) : !members || !links ? (
+        ) : !members || !invites || !links ? (
           <p style={ui.muted}>Loading…</p>
         ) : (
           <>
-            <Invite boardId={boardId} onAdded={reloadMembers} />
+            <InviteForm scope={scope} onAdded={reloadPeople} />
             <Section title="People with access">
               <ul style={listStyle}>
                 {members.map((member) => (
                   <MemberRow
                     key={member.userId}
-                    boardId={boardId}
+                    scope={scope}
                     member={member}
                     isSelf={member.userId === userId}
                     onChanged={(changed) =>
@@ -168,7 +188,23 @@ export function ShareDialog({
                 ))}
               </ul>
             </Section>
-            <Links boardId={boardId} links={links} setLinks={setLinks} />
+            {invites.length > 0 && (
+              <Section title="Waiting for sign-up">
+                <ul style={listStyle}>
+                  {invites.map((invite) => (
+                    <InviteRow
+                      key={invite.id}
+                      scope={scope}
+                      invite={invite}
+                      onRemoved={() =>
+                        setInvites((current) => current?.filter((i) => i.id !== invite.id) ?? null)
+                      }
+                    />
+                  ))}
+                </ul>
+              </Section>
+            )}
+            {isBoard && <Links boardId={id} links={links} setLinks={setLinks} />}
           </>
         )}
       </div>
@@ -216,11 +252,13 @@ function RoleSelect({
   );
 }
 
-function Invite({ boardId, onAdded }: { boardId: string; onAdded: () => Promise<unknown> }) {
+function InviteForm({ scope, onAdded }: { scope: Scope; onAdded: () => Promise<unknown> }) {
   const [email, setEmail] = useState('');
   const [role, setRole] = useState<ShareLinkRole>('editor');
   const [adding, setAdding] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // The email just invited that has no account, to say why it is not among the people.
+  const [waiting, setWaiting] = useState<string | null>(null);
   const alive = useAlive();
 
   async function submit(event: FormEvent) {
@@ -232,18 +270,17 @@ function Invite({ boardId, onAdded }: { boardId: string; onAdded: () => Promise<
     }
     setAdding(true);
     setError(null);
+    setWaiting(null);
     try {
-      await api.addMember(boardId, body.data);
+      const added = await api.addMember(scope, body.data);
       if (!alive.current) return;
       setEmail('');
+      // Only an invite has its own id; a member has a userId.
+      if ('id' in added) setWaiting(added.email);
       await onAdded();
     } catch (err) {
       if (!alive.current) return;
-      setError(
-        err instanceof ApiError && err.status === 404 && err.message === 'No user with that email'
-          ? 'No account uses that email. They need to sign up first, or you can send them a link.'
-          : messageOf(err, 'Could not add this person'),
-      );
+      setError(messageOf(err, 'Could not add this person'));
     } finally {
       if (alive.current) setAdding(false);
     }
@@ -271,18 +308,75 @@ function Invite({ boardId, onAdded }: { boardId: string; onAdded: () => Promise<
           {error}
         </p>
       )}
+      {waiting && (
+        <p role="status" style={ui.muted}>
+          {waiting} has no account yet. They get access when they sign up with this email.
+        </p>
+      )}
     </Section>
   );
 }
 
+function InviteRow({
+  scope,
+  invite,
+  onRemoved,
+}: {
+  scope: Scope;
+  invite: Invite;
+  onRemoved: () => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const alive = useAlive();
+
+  async function remove() {
+    setBusy(true);
+    setError(null);
+    try {
+      await api.removeInvite(scope, invite.id);
+      if (alive.current) onRemoved();
+    } catch (err) {
+      if (alive.current) setError(messageOf(err, 'Could not remove this invite'));
+    } finally {
+      if (alive.current) setBusy(false);
+    }
+  }
+
+  return (
+    <li style={rowStyle}>
+      <div style={lineStyle}>
+        <div style={{ flex: '1 1 180px', minWidth: 0, overflowWrap: 'anywhere', fontSize: 14 }}>
+          {invite.email}
+        </div>
+        <span style={ui.muted}>{invite.role === 'owner' ? 'Owner' : ROLE_LABELS[invite.role]}</span>
+        <button
+          type="button"
+          aria-label={`Remove invite for ${invite.email}`}
+          style={{ ...ui.secondaryButton, color: 'var(--danger)' }}
+          disabled={busy}
+          onClick={remove}
+        >
+          Remove
+        </button>
+      </div>
+      {error && (
+        <p role="alert" style={ui.error}>
+          {error}
+        </p>
+      )}
+    </li>
+  );
+}
+
 function MemberRow({
-  boardId,
+  scope,
   member,
   isSelf,
   onChanged,
   reload,
 }: {
-  boardId: string;
+  scope: Scope;
   member: Member;
   isSelf: boolean;
   onChanged: (member: Member) => void;
@@ -299,7 +393,7 @@ function MemberRow({
     setSaving(role);
     setError(null);
     try {
-      const changed = await api.updateMember(boardId, member.userId, role);
+      const changed = await api.updateMember(scope, member.userId, role);
       if (alive.current) onChanged(changed);
     } catch (err) {
       if (alive.current) setError(messageOf(err, 'Could not change the role'));
@@ -315,13 +409,13 @@ function MemberRow({
     setBusy(true);
     setError(null);
     try {
-      await api.removeMember(boardId, member.userId);
+      await api.removeMember(scope, member.userId);
       // Reloaded, not filtered out: a workspace member stays on with their workspace role.
       if (alive.current) await reload();
     } catch (err) {
       if (!alive.current) return;
       let message = messageOf(err, 'Could not remove this person');
-      if (err instanceof ApiError && err.status === 404) {
+      if (scope.kind === 'board' && err instanceof ApiError && err.status === 404) {
         // Still listed after "not found" means there was no board role to remove.
         const current = await reload().catch(() => null);
         if (current?.some((m) => m.userId === member.userId)) {
@@ -405,6 +499,7 @@ function Links({
 
   return (
     <Section title="Share links">
+      <p style={{ ...ui.muted, fontSize: 13 }}>Anyone who has a link can join with it.</p>
       <div style={lineStyle}>
         <RoleSelect label="Role for the new link" value={role} onChange={setRole} />
         <button type="button" style={ui.secondaryButton} disabled={creating} onClick={create}>

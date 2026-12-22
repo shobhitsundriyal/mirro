@@ -1,7 +1,7 @@
 import { users, type Db } from '@mirro/db';
 import { sql } from 'drizzle-orm';
 import type { FastifyRequest } from 'fastify';
-import { HttpError, safeError } from '../errors.js';
+import { safeError } from '../errors.js';
 import type { Auth } from '../plugins/auth.js';
 import type { SyncClient } from '../sync-client.js';
 
@@ -15,12 +15,11 @@ export interface RouteContext {
 /** `email` must already be normalised by `emailSchema`. */
 export const emailIs = (email: string) => sql`lower(${users.email}) = ${email}`;
 
-export async function userByEmail(db: Db, email: string) {
+export async function userByEmail(db: Pick<Db, 'select'>, email: string) {
   const [user] = await db
     .select({ userId: users.id, email: users.email, name: users.name })
     .from(users)
     .where(emailIs(email));
-  if (!user) throw new HttpError(404, 'No user with that email');
   return user;
 }
 

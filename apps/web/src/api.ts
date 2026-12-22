@@ -3,6 +3,7 @@ import {
   authResponseSchema,
   boardSchema,
   commentSchema,
+  inviteSchema,
   memberSchema,
   notificationsResponseSchema,
   objectsResponseSchema,
@@ -20,6 +21,7 @@ import {
   type CreateVersionBody,
   type ObjectsResponse,
   type CreateWorkspaceBody,
+  type Invite,
   type LoginBody,
   type Member,
   type Role,
@@ -43,6 +45,14 @@ export class ApiError extends Error {
     this.name = 'ApiError';
   }
 }
+
+/** Where access is given: one board, or a whole workspace. */
+export interface Scope {
+  kind: 'board' | 'workspace';
+  id: string;
+}
+
+const scopePath = ({ kind, id }: Scope) => `/${kind}s/${id}`;
 
 const errorBodySchema = z.object({ error: z.object({ message: z.string() }) });
 
@@ -113,21 +123,31 @@ export const api = {
   createBoard: (body: CreateBoardBody): Promise<Board> =>
     request(boardSchema, '/boards', { method: 'POST', body }),
 
-  members: (boardId: string): Promise<Member[]> =>
-    request(z.array(memberSchema), `/boards/${boardId}/members`),
+  members: (scope: Scope): Promise<Member[]> =>
+    request(z.array(memberSchema), `${scopePath(scope)}/members`),
 
-  addMember: (boardId: string, body: AddMemberBody): Promise<Member> =>
-    request(memberSchema, `/boards/${boardId}/members`, { method: 'POST', body }),
+  // An invite comes back instead of a member when the email has no account yet.
+  addMember: (scope: Scope, body: AddMemberBody): Promise<Member | Invite> =>
+    request(z.union([memberSchema, inviteSchema]), `${scopePath(scope)}/members`, {
+      method: 'POST',
+      body,
+    }),
 
-  updateMember: (boardId: string, userId: string, role: Role): Promise<Member> =>
-    request(memberSchema, `/boards/${boardId}/members/${userId}`, {
+  updateMember: (scope: Scope, userId: string, role: Role): Promise<Member> =>
+    request(memberSchema, `${scopePath(scope)}/members/${userId}`, {
       method: 'PATCH',
       body: { role },
     }),
 
   // A 204 has no body, which `request` reads as null.
-  removeMember: (boardId: string, userId: string): Promise<null> =>
-    request(z.null(), `/boards/${boardId}/members/${userId}`, { method: 'DELETE' }),
+  removeMember: (scope: Scope, userId: string): Promise<null> =>
+    request(z.null(), `${scopePath(scope)}/members/${userId}`, { method: 'DELETE' }),
+
+  invites: (scope: Scope): Promise<Invite[]> =>
+    request(z.array(inviteSchema), `${scopePath(scope)}/invites`),
+
+  removeInvite: (scope: Scope, inviteId: string): Promise<null> =>
+    request(z.null(), `${scopePath(scope)}/invites/${inviteId}`, { method: 'DELETE' }),
 
   shareLinks: (boardId: string): Promise<ShareLink[]> =>
     request(z.array(shareLinkSchema), `/boards/${boardId}/share-links`),

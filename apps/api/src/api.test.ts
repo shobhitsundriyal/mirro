@@ -79,6 +79,8 @@ describe('authentication and roles', () => {
     '/api/boards',
     `/api/boards/${BOARD}`,
     `/api/boards/${BOARD}/members`,
+    `/api/boards/${BOARD}/invites`,
+    `/api/workspaces/${BOARD}/invites`,
     `/api/boards/${BOARD}/share-links`,
     `/api/boards/${BOARD}/objects`,
     `/api/boards/${BOARD}/versions`,

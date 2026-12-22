@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { boardMembers, getBoardAccess, shareLinks } from '@mirro/db';
+import { boardMembers, boards, getBoardAccess, shareLinks } from '@mirro/db';
 import {
   createShareLinkBodySchema,
   hasRole,
@@ -12,6 +12,7 @@ import { z } from 'zod';
 import { HttpError } from '../errors.js';
 import { idParamsSchema } from '../plugins/auth.js';
 import { notifyAccessChanged, type RouteContext } from './context.js';
+import { takeSeat } from './seats.js';
 
 const tokenSchema = z.string().min(1).max(128);
 
@@ -106,8 +107,13 @@ export const shareLinkRoutes: FastifyPluginAsyncZod<RouteContext> = async (
     async (request) => {
       const { userId } = request;
       const [link] = await db
-        .select({ boardId: shareLinks.boardId, role: shareLinks.role })
+        .select({
+          boardId: shareLinks.boardId,
+          role: shareLinks.role,
+          workspaceId: boards.workspaceId,
+        })
         .from(shareLinks)
+        .innerJoin(boards, eq(boards.id, shareLinks.boardId))
         .where(
           and(
             eq(shareLinks.token, request.params.token),
@@ -121,15 +127,19 @@ export const shareLinkRoutes: FastifyPluginAsyncZod<RouteContext> = async (
       const current = (await getBoardAccess(db, userId, boardId)).role;
       if (current && hasRole(current, link.role)) return { boardId, role: current };
 
-      await db
-        .insert(boardMembers)
-        .values({ boardId, userId, role: link.role })
-        .onConflictDoUpdate({
-          target: [boardMembers.boardId, boardMembers.userId],
-          set: { role: link.role },
-          // The enum is declared least to most privileged, so a concurrent grant is never lowered.
-          setWhere: sql`${boardMembers.role} < excluded.role`,
-        });
+      await db.transaction(async (tx) => {
+        // A link must not get someone into a full workspace. Those already in it pass.
+        await takeSeat(tx, link.workspaceId, { userId });
+        await tx
+          .insert(boardMembers)
+          .values({ boardId, userId, role: link.role })
+          .onConflictDoUpdate({
+            target: [boardMembers.boardId, boardMembers.userId],
+            set: { role: link.role },
+            // The enum is declared least to most privileged, so a concurrent grant is never lowered.
+            setWhere: sql`${boardMembers.role} < excluded.role`,
+          });
+      });
       await notifyAccessChanged(sync, request, userId);
       const { role } = await getBoardAccess(db, userId, boardId);
       return { boardId, role: role! };

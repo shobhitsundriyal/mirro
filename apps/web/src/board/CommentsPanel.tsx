@@ -69,7 +69,7 @@ export function CommentsPanel({
     if (!writable) return;
     let active = true;
     api
-      .members(boardId)
+      .members({ kind: 'board', id: boardId })
       .then((loaded) => active && setMembers(loaded))
       .catch(() => active && setMembersFailed(true));
     return () => {
