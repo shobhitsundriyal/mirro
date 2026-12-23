@@ -14,7 +14,18 @@ import {
   type Dispatch,
   type SetStateAction,
 } from 'react';
-import { Arrow, Group, Layer, Line, Rect, Shape, Stage, Text, Transformer } from 'react-konva';
+import {
+  Arrow,
+  Ellipse,
+  Group,
+  Layer,
+  Line,
+  Rect,
+  Shape,
+  Stage,
+  Text,
+  Transformer,
+} from 'react-konva';
 import type { Anchor } from '@mirro/shared';
 
 import {
@@ -23,6 +34,7 @@ import {
   centreOf,
   connectorPoints,
   containsPoint,
+  dragBox,
   intersects,
   nearestAnchor,
   normalizeRect,
@@ -71,6 +83,8 @@ import type { BoardSession } from './useBoardSession';
 export type Tool =
   'select' | 'sticky' | 'rect' | 'ellipse' | 'text' | 'frame' | 'connector' | 'draw' | 'comment';
 type ShapeTool = 'sticky' | 'rect' | 'ellipse' | 'text' | 'frame';
+/** The shapes that are sized by dragging them out. */
+type DragTool = 'rect' | 'ellipse' | 'frame';
 
 export interface Pen {
   color: string;
@@ -86,13 +100,30 @@ interface Stroke {
   listeners: AbortController;
 }
 
+/** A shape being dragged out, which is written to the doc only on release. */
+interface Placement {
+  pointerId: number;
+  kind: DragTool;
+  /** The press, on the board and on screen. */
+  from: Point;
+  clientX: number;
+  clientY: number;
+  /** Set once it has moved far enough not to be a click, and stays set. */
+  dragged: boolean;
+  listeners: AbortController;
+}
+
 const MAX_STROKE_POINTS = 2000;
+/** The smallest side a shape can be dragged out or resized to, in board units. */
+const MIN_SIDE = 10;
 
 const CREATION_TOOLS = new Set<Tool>(['sticky', 'rect', 'ellipse', 'text', 'frame']);
+const isDragTool = (tool: Tool): tool is DragTool =>
+  tool === 'rect' || tool === 'ellipse' || tool === 'frame';
 /** Low enough for Fit to take in a board some 12,000 units wide. */
 const MIN_ZOOM = 0.05;
 const MAX_ZOOM = 4;
-const CURSOR_INTERVAL_MS = 33; // about 30 Hz
+const CURSOR_INTERVAL_MS = 50; // at most 20 a second
 const ZOOM_STEP = 1.25;
 const FIT_PADDING = 48;
 /** How long after the last pan or wheel step the objects catch the pointer again. */
@@ -193,6 +224,9 @@ export function Canvas(props: CanvasProps) {
   const transformerRef = useRef<Konva.Transformer>(null);
   const previewRef = useRef<Konva.Line>(null);
   const strokeRef = useRef<Stroke | null>(null);
+  const rectPreviewRef = useRef<Konva.Rect>(null);
+  const ellipsePreviewRef = useRef<Konva.Ellipse>(null);
+  const placementRef = useRef<Placement | null>(null);
   const editorRef = useRef<HTMLDivElement>(null);
   const seenEditing = useRef<string | null>(null);
   const nodes = useRef(new Map<string, Konva.Node>());
@@ -425,6 +459,8 @@ export function Canvas(props: CanvasProps) {
 
   const editingKey = editable && editingId && byId.has(editingId) ? editingId : null;
   const editing = editingKey ? byId.get(editingKey) : undefined;
+  // A sticky keeps its size, so a selection that holds one cannot be resized either.
+  const canResize = !editing && ![...selected].some((id) => byId.get(id)?.type === 'sticky');
   const [sameList] = useState(() => createListCache<BoardObject>());
   const items = useMemo(() => {
     if (!area) return [];
@@ -536,13 +572,24 @@ export function Canvas(props: CanvasProps) {
   // A change of tool, losing edit rights included, abandons a stroke in progress.
   useEffect(() => dropStroke, [activeTool, dropStroke]);
 
+  /** Where a pointer event is on the board, also for one outside the canvas. */
+  function toBoard(event: PointerEvent): Point | null {
+    const stage = stageRef.current;
+    if (!stage) return null;
+    const bounds = stage.container().getBoundingClientRect();
+    return {
+      x: (event.clientX - bounds.left - stage.x()) / stage.scaleX(),
+      y: (event.clientY - bounds.top - stage.y()) / stage.scaleY(),
+    };
+  }
+
   function extendStroke(event: PointerEvent): void {
     const stroke = strokeRef.current;
     const stage = stageRef.current;
     if (!stroke || !stage || event.pointerId !== stroke.pointerId) return;
-    const bounds = stage.container().getBoundingClientRect();
-    const x = (event.clientX - bounds.left - stage.x()) / stage.scaleX();
-    const y = (event.clientY - bounds.top - stage.y()) / stage.scaleY();
+    const point = toBoard(event);
+    if (!point) return;
+    const { x, y } = point;
     const [lastX = Infinity, lastY = Infinity] = stroke.points.slice(-2);
     if (Math.hypot(x - lastX, y - lastY) * stage.scaleX() < 0.5) return;
     stroke.points.push(x, y);
@@ -591,6 +638,95 @@ export function Canvas(props: CanvasProps) {
     window.addEventListener('blur', finishStroke, { signal });
   }
 
+  // ---- dragging out a shape ---------------------------------------------------------------
+
+  const dropPlacement = useCallback(() => {
+    placementRef.current?.listeners.abort();
+    placementRef.current = null;
+    rectPreviewRef.current?.visible(false);
+    ellipsePreviewRef.current?.visible(false);
+    rectPreviewRef.current?.getLayer()?.batchDraw();
+  }, []);
+
+  // A change of tool, losing edit rights included, abandons it, and so does unmounting.
+  useEffect(() => dropPlacement, [activeTool, dropPlacement]);
+
+  /** Follows the pointer with the preview. Returns the box, once the press has become a drag. */
+  function extendPlacement(event: PointerEvent): Box | null {
+    const placement = placementRef.current;
+    const to = toBoard(event);
+    if (!placement || !to || event.pointerId !== placement.pointerId) return null;
+    placement.dragged ||=
+      Math.hypot(event.clientX - placement.clientX, event.clientY - placement.clientY) >=
+      Konva.dragDistance;
+    if (!placement.dragged) return null;
+    const box = dragBox(placement.from, to, event.shiftKey, MIN_SIDE);
+    if (placement.kind === 'ellipse') {
+      ellipsePreviewRef.current?.setAttrs({
+        x: box.x + box.w / 2,
+        y: box.y + box.h / 2,
+        radiusX: box.w / 2,
+        radiusY: box.h / 2,
+        visible: true,
+      });
+    } else {
+      rectPreviewRef.current?.setAttrs({
+        x: box.x,
+        y: box.y,
+        width: box.w,
+        height: box.h,
+        visible: true,
+      });
+    }
+    rectPreviewRef.current?.getLayer()?.batchDraw();
+    return box;
+  }
+
+  function finishPlacement(event: PointerEvent): void {
+    const placement = placementRef.current;
+    if (!placement || event.pointerId !== placement.pointerId) return;
+    const box = extendPlacement(event);
+    dropPlacement();
+    // A click gets the default size, centred on the press.
+    placeRef.current(placement.kind, box ?? placement.from);
+  }
+
+  function startPlacement(event: PointerEvent, from: Point, kind: DragTool): void {
+    if (event.button !== 0) return;
+    // A second finger or pen is ignored. The same pointer again means its release was missed.
+    if (placementRef.current && placementRef.current.pointerId !== event.pointerId) return;
+    dropPlacement();
+    // No text selection while dragging. That also keeps focus where it was, so it is taken off
+    // the text editor or toolbar button by hand.
+    event.preventDefault();
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+    onEditingChange(null);
+    const listeners = new AbortController();
+    const { signal } = listeners;
+    const { pointerId, clientX, clientY } = event;
+    placementRef.current = {
+      pointerId,
+      kind,
+      from,
+      clientX,
+      clientY,
+      dragged: false,
+      listeners,
+    };
+    // On the window, so that releasing outside the canvas still counts. These outlive renders,
+    // so they reach nothing but refs.
+    window.addEventListener('pointermove', extendPlacement, { signal });
+    window.addEventListener('pointerup', finishPlacement, { signal });
+    window.addEventListener(
+      'pointercancel',
+      (cancel) => {
+        if (cancel.pointerId === pointerId) dropPlacement();
+      },
+      { signal },
+    );
+    window.addEventListener('blur', dropPlacement, { signal });
+  }
+
   function worldPointer(): Point | null {
     return stageRef.current?.getRelativePointerPosition() ?? null;
   }
@@ -602,16 +738,28 @@ export function Canvas(props: CanvasProps) {
     awareness.setLocalStateField('cursor', point);
   }
 
-  function createAt(point: Point, kind: Tool): void {
+  function createAt(event: PointerEvent, point: Point, kind: Tool): void {
     if (!CREATION_TOOLS.has(kind)) return;
+    if (isDragTool(kind)) startPlacement(event, point, kind);
+    else place(kind as ShapeTool, point);
+  }
+
+  /** `at` is the centre for a shape of the default size, or the exact box. */
+  function place(kind: ShapeTool, at: Point | Box): void {
     undoManager.stopCapturing();
-    const id = createShape(doc, kind as ShapeTool, point, userId);
+    const id = createShape(doc, kind, at, userId);
     undoManager.stopCapturing();
     onSelectionChange([id]);
     onToolDone();
     // Notes and text are made to be written on straight away.
     if (kind === 'sticky' || kind === 'text') onEditingChange(id);
   }
+
+  // For a release, which is heard by a listener added renders earlier.
+  const placeRef = useRef(place);
+  useLayoutEffect(() => {
+    placeRef.current = place;
+  });
 
   // ---- stage events -----------------------------------------------------------------------
 
@@ -700,7 +848,7 @@ export function Canvas(props: CanvasProps) {
       setPending(null);
       return;
     }
-    createAt(point, activeTool);
+    createAt(event.evt, point, activeTool);
   }
 
   function pressForComment(event: PointerEvent, objectId: string | null): void {
@@ -962,7 +1110,7 @@ export function Canvas(props: CanvasProps) {
       return;
     }
     if (CREATION_TOOLS.has(activeTool)) {
-      createAt(point, activeTool);
+      createAt(event.evt, point, activeTool);
       return;
     }
     if (activeTool !== 'select') return;
@@ -1096,7 +1244,7 @@ export function Canvas(props: CanvasProps) {
       node.scaleY(1);
       scaleHandle(node);
       // A drawing may be flat, as a straight line is.
-      const least = object.type === 'draw' ? 1 : 10;
+      const least = object.type === 'draw' ? 1 : MIN_SIDE;
       patches.push({
         id: object.id,
         patch: {
@@ -1149,7 +1297,7 @@ export function Canvas(props: CanvasProps) {
     position: 'relative',
     overflow: 'hidden',
     // A finger draws rather than scrolls.
-    touchAction: activeTool === 'draw' ? 'none' : undefined,
+    touchAction: activeTool === 'draw' || isDragTool(activeTool) ? 'none' : undefined,
   };
 
   const pendingStart = pending
@@ -1196,16 +1344,16 @@ export function Canvas(props: CanvasProps) {
               ref={transformerRef}
               // While typing, the border stays but the handles go.
               rotateEnabled={!editing}
-              resizeEnabled={!editing}
+              resizeEnabled={canResize}
               listening={!spaceDown && activeTool !== 'draw' && activeTool !== 'comment'}
               keepRatio={false}
               borderStroke={palette.accent}
               anchorStroke={palette.accent}
               anchorFill={palette.handleFill}
-              // No shrinking below 10, but a flat drawing may already be thinner.
+              // No shrinking below MIN_SIDE, but a flat drawing may already be thinner.
               boundBoxFunc={(oldBox, newBox) =>
-                (newBox.width < 10 && newBox.width < oldBox.width) ||
-                (newBox.height < 10 && newBox.height < oldBox.height)
+                (newBox.width < MIN_SIDE && newBox.width < oldBox.width) ||
+                (newBox.height < MIN_SIDE && newBox.height < oldBox.height)
                   ? oldBox
                   : newBox
               }
@@ -1214,6 +1362,27 @@ export function Canvas(props: CanvasProps) {
             />
             {/* The stroke in progress, drawn directly through its ref. */}
             <Line ref={previewRef} visible={false} listening={false} />
+            {/* The outline of the shape being dragged out, likewise. */}
+            <Rect
+              ref={rectPreviewRef}
+              visible={false}
+              listening={false}
+              fill={palette.accentWash}
+              stroke={palette.accent}
+              strokeWidth={1}
+              strokeScaleEnabled={false}
+            />
+            <Ellipse
+              ref={ellipsePreviewRef}
+              radiusX={0}
+              radiusY={0}
+              visible={false}
+              listening={false}
+              fill={palette.accentWash}
+              stroke={palette.accent}
+              strokeWidth={1}
+              strokeScaleEnabled={false}
+            />
             {marquee && (
               <Rect
                 x={marquee.x}

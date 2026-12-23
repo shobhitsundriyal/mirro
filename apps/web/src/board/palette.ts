@@ -5,6 +5,26 @@ import type { Theme } from '../theme';
 /** The pen's "Black", as stored on the board. */
 export const DEFAULT_PEN_COLOR = '#1f2937';
 
+/** How see-through the marker pen is. Shape fills match it. */
+export const MARKER_OPACITY = 0.45;
+
+const COLORS = [
+  { name: 'Red', value: '#dc2626' },
+  { name: 'Orange', value: '#ea580c' },
+  { name: 'Green', value: '#16a34a' },
+  { name: 'Blue', value: '#2563eb' },
+  { name: 'Purple', value: '#7c3aed' },
+];
+
+export const PEN_COLORS = [{ name: 'Black', value: DEFAULT_PEN_COLOR }, ...COLORS];
+
+const FILL_ALPHA = Math.round(MARKER_OPACITY * 255).toString(16);
+
+/** Fills for shapes, as stored. Grey for black, which would hide text or vanish with the theme. */
+export const SHAPE_FILLS = [{ name: 'Grey', value: '#64748b' }, ...COLORS].map(
+  ({ name, value }) => ({ name, value: value + FILL_ALPHA }),
+);
+
 /** Ink for pale and for dark fills, whatever the theme. */
 const DARK_INK = '#1f2937';
 const LIGHT_INK = '#f8fafc';
@@ -73,7 +93,10 @@ function luminance(color: string): number | null {
   return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
 }
 
-/** Text that reads on this fill. Without a fill we can measure, the theme's ink. */
+/**
+ * Text that reads on this fill. Without a fill we can measure, the theme's ink: that includes
+ * the see-through fills (`#rrggbbaa`), where the board behind decides what reads.
+ */
 export function inkOn(fill: string | null, palette: Palette): string {
   const value = fill === null ? null : luminance(fill);
   if (value === null) return palette.ink;

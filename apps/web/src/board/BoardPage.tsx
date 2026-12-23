@@ -33,10 +33,11 @@ import {
   moveObjects,
   movingSet,
   removeObjects,
+  setFill,
   setParents,
   updateFields,
 } from './ops';
-import { DEFAULT_PEN_COLOR } from './palette';
+import { DEFAULT_PEN_COLOR, PEN_COLORS, SHAPE_FILLS } from './palette';
 import { pinsOf, type Pin } from './pins';
 import { usePeers, type Peer } from './presence';
 import { ShareDialog } from './ShareDialog';
@@ -74,15 +75,6 @@ const ARRANGE_BY_KEY: Record<string, ReorderDirection> = {
   '[': 'backward',
   '{': 'back',
 };
-
-const PEN_COLORS = [
-  { name: 'Black', value: DEFAULT_PEN_COLOR },
-  { name: 'Red', value: '#dc2626' },
-  { name: 'Orange', value: '#ea580c' },
-  { name: 'Green', value: '#16a34a' },
-  { name: 'Blue', value: '#2563eb' },
-  { name: 'Purple', value: '#7c3aed' },
-];
 
 const PEN_SIZES: { variant: Pen['variant']; label: string }[] = [
   { variant: 'thin', label: 'Thin' },
@@ -502,6 +494,7 @@ function BoardView({ board, user, token }: { board: Board; user: User; token: st
                         const parsed = variantSchema.safeParse(variant);
                         if (parsed.success) updateFields(session.doc, id, { variant: parsed.data });
                       }}
+                      onFill={(ids, fill) => step(() => setFill(session.doc, ids, fill))}
                       onArrange={arrange}
                       onParents={(changes) => step(() => setParents(session.doc, changes))}
                       onDelete={deleteSelection}
@@ -564,25 +557,13 @@ function PenBar({ pen, onChange }: { pen: Pen; onChange: (pen: Pen) => void }) {
   return (
     <div aria-label="Pen options" role="group" style={penBarStyle}>
       {PEN_COLORS.map((color) => (
-        <button
+        <Swatch
           key={color.value}
-          type="button"
-          aria-label={color.name}
-          title={color.name}
-          aria-pressed={pen.color === color.value}
+          label={color.name}
+          // As the canvas draws it: black follows the theme's ink.
+          background={color.value === DEFAULT_PEN_COLOR ? 'var(--ink)' : color.value}
+          pressed={pen.color === color.value}
           onClick={() => onChange({ ...pen, color: color.value })}
-          style={{
-            width: 24,
-            height: 24,
-            padding: 0,
-            borderRadius: '50%',
-            cursor: 'pointer',
-            // As the canvas draws it: black follows the theme's ink.
-            background: color.value === DEFAULT_PEN_COLOR ? 'var(--ink)' : color.value,
-            border: '2px solid var(--surface)',
-            boxShadow:
-              pen.color === color.value ? '0 0 0 2px var(--accent)' : '0 0 0 1px var(--border)',
-          }}
         />
       ))}
       {PEN_SIZES.map((size) => (
@@ -597,6 +578,39 @@ function PenBar({ pen, onChange }: { pen: Pen; onChange: (pen: Pen) => void }) {
         </button>
       ))}
     </div>
+  );
+}
+
+/** A round colour button, for the pen's colours and the shape fills. */
+function Swatch({
+  label,
+  background,
+  pressed,
+  onClick,
+}: {
+  label: string;
+  background: string;
+  pressed: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      title={label}
+      aria-pressed={pressed}
+      onClick={onClick}
+      style={{
+        width: 24,
+        height: 24,
+        padding: 0,
+        borderRadius: '50%',
+        cursor: 'pointer',
+        background,
+        border: '2px solid var(--surface)',
+        boxShadow: pressed ? '0 0 0 2px var(--accent)' : '0 0 0 1px var(--border)',
+      }}
+    />
   );
 }
 
@@ -649,6 +663,7 @@ function PropertiesPanel({
   selected,
   objects,
   onVariant,
+  onFill,
   onArrange,
   onParents,
   onDelete,
@@ -656,12 +671,21 @@ function PropertiesPanel({
   selected: BoardObject[];
   objects: BoardObject[];
   onVariant: (id: string, variant: string) => void;
+  onFill: (ids: string[], fill: string | null) => void;
   onArrange: (direction: ReorderDirection) => void;
   onParents: (changes: { id: string; parentId: string | null }[]) => void;
   onDelete: () => void;
 }) {
   const single = selected.length === 1 ? selected[0] : undefined;
   const variants: readonly string[] = single ? OBJECT_VARIANTS[single.type as ObjectType] : [];
+
+  const shapes = selected.filter((object) => object.type === 'rect' || object.type === 'ellipse');
+  const fillShapes = (fill: string | null) =>
+    onFill(
+      shapes.map((object) => object.id),
+      fill,
+    );
+  const filledWith = (fill: string | null) => shapes.every((object) => object.fill === fill);
 
   const frames = selected.filter((object) => object.type === 'frame');
   const items = selected.filter((object) => object.type !== 'frame' && object.type !== 'connector');
@@ -702,6 +726,29 @@ function PropertiesPanel({
             ))}
           </select>
         </label>
+      )}
+      {shapes.length > 0 && (
+        <div role="group" aria-label="Fill" style={groupStyle}>
+          <span style={{ fontSize: 13 }}>Fill</span>
+          <div style={swatchesStyle}>
+            <Swatch
+              label="No fill colour"
+              // A diagonal line across an empty circle.
+              background="linear-gradient(to top right, transparent 45%, var(--muted) 45% 55%, transparent 55%)"
+              pressed={filledWith(null)}
+              onClick={() => fillShapes(null)}
+            />
+            {SHAPE_FILLS.map((fill) => (
+              <Swatch
+                key={fill.value}
+                label={fill.name}
+                background={fill.value}
+                pressed={filledWith(fill.value)}
+                onClick={() => fillShapes(fill.value)}
+              />
+            ))}
+          </div>
+        </div>
       )}
       <div role="group" aria-label="Arrange" style={groupStyle}>
         <span style={{ fontSize: 13 }}>Arrange</span>
@@ -769,6 +816,8 @@ const pressedStyle = (pressed: boolean): CSSProperties => ({
 });
 
 const groupStyle: CSSProperties = { display: 'flex', flexDirection: 'column', gap: 6 };
+
+const swatchesStyle: CSSProperties = { display: 'flex', flexWrap: 'wrap', gap: 10 };
 
 const headerStyle: CSSProperties = {
   display: 'flex',

@@ -183,7 +183,7 @@ All shapes are our own React components on top of Konva primitives. The object `
 
 | type | variants / details |
 |---|---|
-| `sticky` | 6 colours, soft shadow, folded corner, text auto-shrinks to fit, author tag |
+| `sticky` | 6 colours, soft shadow, folded corner, fixed size, text shrinks to fit down to size 10, then ends in "…", author tag |
 | `rect` | `rounded`, `diamond` (decision), `cylinder` (database), `cloud`, `parallelogram` (queue/IO), `server` |
 | `ellipse` | circle, ellipse, `actor` (user) |
 | `text` | free text, heading or body size |
@@ -191,7 +191,7 @@ All shapes are our own React components on top of Konva primitives. The object `
 | `connector` | straight or elbow, arrowheads, sticks to the anchors of its shapes and follows them as they move, optional label |
 | `draw` | freehand pen stroke: thin, default, thick or marker width; points stored relative to its box |
 
-**Interactions**: infinite pan (space+drag, trackpad), zoom-to-cursor, zoom buttons and Fit (Shift+1). Click, shift-click and marquee select. A Konva `Transformer` handles move and resize. Also: duplicate, delete, copy/paste, keyboard nudge, double-click to edit text (HTML textarea overlay bound to Y.Text), and toolbar plus shortcuts (V, S, R, O, T, F, C, P for the pen, M for the comment tool), and `]` / `[` to bring forward or send backward (with Shift: to front or back). A frame also has a grip beside its top-left corner to move it by. Light and dark mode (following the system until chosen) cover the whole app; the theme is per viewer and never stored on the board.
+**Interactions**: infinite pan (space+drag, trackpad), zoom-to-cursor, zoom buttons and Fit (Shift+1). Click, shift-click and marquee select. A Konva `Transformer` handles move and resize, except that sticky notes are not resized. Also: duplicate, delete, copy/paste, keyboard nudge, double-click to edit text (HTML textarea overlay bound to Y.Text), and toolbar plus shortcuts (V, S, R, O, T, F, C, P for the pen, M for the comment tool), and `]` / `[` to bring forward or send backward (with Shift: to front or back). A frame also has a grip beside its top-left corner to move it by. Rectangles, ellipses and frames can be dragged out to any size (Shift for equal sides), and a plain click places one at the default size. Rectangles and ellipses, in every variant, can be given one of six see-through fill colours, as see-through as the marker pen (stored as `#rrggbbaa` in `fill`). Light and dark mode (following the system until chosen) cover the whole app; the theme is per viewer and never stored on the board.
 
 **Undo/redo per user**: one `Y.UndoManager` per client with `trackedOrigins = {localOrigin}`. Only *your own* edits are undone, never a teammate's. A drag is grouped into one undo step with `captureTimeout` and an explicit `stopCapturing()`.
 
@@ -206,7 +206,7 @@ All shapes are our own React components on top of Konva primitives. The object `
 
 ## 6. Realtime and offline (M3)
 
-- **Presence**: Yjs awareness carries `{name, color, cursor (world coords), selection, viewport}`, throttled to about 30 Hz. The UI shows live cursors with name tags, others' selection outlines and an avatar stack.
+- **Presence**: Yjs awareness carries `{name, color, cursor (world coords), selection, viewport}`. Cursor moves are sent at most every 50 ms (20 a second). The UI shows live cursors with name tags, others' selection outlines and an avatar stack.
 - **10+ editors**: comes naturally from the CRDT. We verify it with a Node script that opens 20 Yjs clients doing random edits and checks that every doc converges to the same state.
 - **Offline**: `y-indexeddb` stores the doc locally. The UI shows an "Offline — changes saved locally" banner. On reconnect the provider resyncs with state vectors and the merge is automatic.
 - **Tests**: Playwright with `context.setOffline(true)`. Edit on both sides, reconnect, and assert both sides have every edit.
@@ -312,6 +312,7 @@ Enabled only when `EVAL_HOOKS=1`.
 - [ ] S2.5: choose where the nightly Postgres backup is copied, outside Hostinger
 - [ ] S6: with two sync instances, the API's "access changed" and "close board" calls must reach both, and saving must be re-checked, because both would store the same edit
 - [ ] Optional, later: sign-up verification and invite emails (Resend's free plan is the likely pick; needs our own domain). Normal sign-up should keep working without verifying; only claiming an email invite should require it
+- [ ] Later: make cursor messages smaller. Awareness sends the whole state each time, so every cursor move also carries the selected ids: with 500 objects selected that is about 20 KB (estimated), up to 20 times a second, passed on to everyone on the board. Send the selection only when it changes, or cap it
 - [ ] After grading: set `EVAL_HOOKS=0` in production
 
 ---

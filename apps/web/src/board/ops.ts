@@ -17,7 +17,7 @@ import {
 } from '@mirro/shared';
 import type * as Y from 'yjs';
 
-import { boxOf, centreOf, containsPoint, type Point } from './geometry';
+import { boxOf, centreOf, containsPoint, type Box, type Point } from './geometry';
 
 export const LOCAL_ORIGIN = 'local-edit';
 
@@ -94,19 +94,21 @@ function createItem(doc: Y.Doc, input: CreateObjectInput, createdBy: string): st
 export function createShape(
   doc: Y.Doc,
   type: Exclude<ObjectType, 'connector' | 'draw'>,
-  centre: Point,
+  /** The centre, for the default size, or the whole box. */
+  at: Point | Box,
   createdBy: string,
 ): string {
-  const size = DEFAULT_SIZE[type];
+  const { w, h, text } = DEFAULT_SIZE[type];
+  const box = 'w' in at ? at : { x: at.x - w / 2, y: at.y - h / 2, w, h };
   return createItem(
     doc,
     {
       type,
-      x: Math.round(centre.x - size.w / 2),
-      y: Math.round(centre.y - size.h / 2),
-      w: size.w,
-      h: size.h,
-      text: size.text,
+      x: Math.round(box.x),
+      y: Math.round(box.y),
+      w: Math.round(box.w),
+      h: Math.round(box.h),
+      text,
     },
     createdBy,
   );
@@ -159,6 +161,13 @@ export function moveObjects(doc: Y.Doc, moves: Move[]): void {
 
 export function updateFields(doc: Y.Doc, id: string, patch: UpdateObjectInput): void {
   updateObject(doc, id, patch, LOCAL_ORIGIN);
+}
+
+/** Fills several shapes as one change. null is the theme's default fill. */
+export function setFill(doc: Y.Doc, ids: readonly string[], fill: string | null): void {
+  doc.transact(() => {
+    for (const id of ids) updateObject(doc, id, { fill }, LOCAL_ORIGIN);
+  }, LOCAL_ORIGIN);
 }
 
 /** Stores new positions and sizes. A frame that was resized takes in what it now covers. */

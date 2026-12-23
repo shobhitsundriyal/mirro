@@ -6,7 +6,7 @@ import { memo } from 'react';
 import { Arrow, Circle, Ellipse, Group, Line, Rect, Shape, Text } from 'react-konva';
 
 import { applyDetail, LOD } from './lod';
-import { penColor, type Palette } from './palette';
+import { MARKER_OPACITY, penColor, type Palette } from './palette';
 import { stickyFill } from './sticky';
 import { LINE_HEIGHT, textLayout, TEXT_FONT, type TextLayout } from './text-layout';
 
@@ -22,7 +22,7 @@ export function penStyle(variant: string, color: string) {
   return {
     stroke: color,
     strokeWidth: width,
-    opacity: variant === 'marker' ? 0.45 : 1,
+    opacity: variant === 'marker' ? MARKER_OPACITY : 1,
     hitStrokeWidth: Math.max(14, width),
     lineCap: 'round' as const,
     lineJoin: 'round' as const,
@@ -178,7 +178,8 @@ const shapeDrawers = {
       ctx.lineTo(0, h - ry);
       ctx.ellipse(w / 2, h - ry, w / 2, ry, 0, Math.PI, 0, true);
       ctx.lineTo(w, ry);
-      ctx.ellipse(w / 2, ry, w / 2, ry, 0, 2 * Math.PI, 0, false);
+      // Only the back of the lid, which ends where the outline began.
+      ctx.ellipse(w / 2, ry, w / 2, ry, 0, 0, Math.PI, true);
       ctx.closePath();
       ctx.fillStrokeShape(shape);
       // The front rim of the top face.
@@ -195,11 +196,28 @@ const shapeDrawers = {
         [0.78, 0.6, 0.24],
         [0.52, 0.74, 0.26],
       ];
-      for (const [cx, cy, r] of bumps) {
-        ctx.beginPath();
+      const trace = ([cx, cy, r]: [number, number, number]) => {
+        ctx.moveTo(w * (cx + r), h * cy);
         ctx.ellipse(w * cx, h * cy, w * r, h * r * 0.9, 0, 0, 2 * Math.PI, false);
-        ctx.fillStrokeShape(shape);
-      }
+      };
+      // One fill for all, or a see-through colour would darken where the bumps overlap.
+      ctx.beginPath();
+      bumps.forEach(trace);
+      ctx.fillShape(shape);
+      bumps.forEach((bump, index) => {
+        ctx.save();
+        // Each outline is hidden inside the bumps in front of it.
+        for (const front of bumps.slice(index + 1)) {
+          ctx.beginPath();
+          ctx.rect(-w - 2, -h - 2, 3 * w + 4, 3 * h + 4);
+          trace(front);
+          ctx.clip('evenodd');
+        }
+        ctx.beginPath();
+        trace(bump);
+        ctx.strokeShape(shape);
+        ctx.restore();
+      });
     }),
 
   server: (w: number, h: number) =>
@@ -267,7 +285,7 @@ function Label({
       lineHeight={LINE_HEIGHT}
       fill={layout.color}
       wrap={layout.singleLine ? 'none' : 'word'}
-      ellipsis={layout.singleLine}
+      ellipsis={layout.ellipsis}
       // Not `visible`, which would shrink the selection border around a text object.
       opacity={editing ? 0 : 1}
       listening={listening}

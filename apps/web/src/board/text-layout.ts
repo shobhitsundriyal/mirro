@@ -22,6 +22,8 @@ export interface TextLayout {
   bold: boolean;
   color: string;
   singleLine: boolean;
+  /** Whether text that does not fit ends in "…" rather than being cut off silently. */
+  ellipsis: boolean;
 }
 
 /** A one-line label: `h` is the height of that line. */
@@ -38,6 +40,7 @@ function label(x: number, y: number, w: number, fontSize: number, color: string)
     bold: false,
     color,
     singleLine: true,
+    ellipsis: true,
   };
 }
 
@@ -60,6 +63,7 @@ export function textLayout(
     bold: false,
     color: palette.ink,
     singleLine: false,
+    ellipsis: false,
   };
   const centred = (padding: number): TextLayout => ({
     ...box,
@@ -72,11 +76,13 @@ export function textLayout(
 
   switch (type) {
     case 'sticky':
+      // Shrinks to size 10 first; past that the text is cut with "…", since a note has a fixed size.
       return {
         ...box,
         padding: 12,
         fontSize: fitFontSize(text, w, h),
         color: inkOn(stickyFill(object), palette),
+        ellipsis: true,
       };
     case 'rect':
       return centred(10);

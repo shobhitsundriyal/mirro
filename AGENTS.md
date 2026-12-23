@@ -57,7 +57,7 @@ A realtime collaborative whiteboard. The deadline is production by 2026-12-25.
 - **S2:** canvas with six object types, cursors, per-user undo, offline editing, dark mode, default workspace.
 - **S2.5:** production deploy with Docker Compose behind Caddy.
 - **S3:** share dialog, version history, 2,000-object performance, comments, mentions, notifications.
-- **After S3:** the product limits above, pending email invites, a workspace members dialog, a delete button for board owners, and a dotted canvas background.
+- **After S3:** the product limits above, pending email invites, a workspace members dialog, a delete button for board owners, a dotted canvas background, and dragging out rectangles, ellipses and frames to size (`dragBox` in `geometry.ts`), and see-through fill colours for shapes.
 
 Next: S4 (AI facilitator), S5 (hardening), S6 (extras).
 
@@ -65,6 +65,7 @@ Next: S4 (AI facilitator), S5 (hardening), S6 (extras).
 
 - **Restore runs in the browser** as one forward transaction (`restoreObjects`), so it syncs live and Ctrl+Z undoes it. There is deliberately no restore endpoint. The current board is saved as a named version first.
 - **An automatic version stores the board from before the save that triggers it**, so "select all, delete" can be recovered. It happens at most every 10 minutes and the newest 50 are kept. Named versions are kept for ever.
+- **Sticky notes are a fixed size in the UI, on purpose.** A selection that includes one cannot be resized.
 - **Comments live in Postgres, not in the Y.Doc.** The socket only says "comments changed" or "notification", and browsers refetch over REST.
 - **Canvas speed** comes from drawing only what is visible, keeping unchanged objects identical so memoized shapes skip rendering, and dropping text and shadows below 25% zoom. Keep those properties when you touch `ObjectsLayer.tsx`, `object-store.ts` or `viewport.ts`.
 - **Hocuspocus sends "access removed" as a message on a socket that stays open**, so `useBoardSession.ts` handles it itself.

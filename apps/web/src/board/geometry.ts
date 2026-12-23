@@ -68,6 +68,19 @@ export function normalizeRect(x1: number, y1: number, x2: number, y2: number): B
   };
 }
 
+/**
+ * The box dragged from one point to another, in any direction. `square` gives it equal sides, the
+ * longer one's. A side shorter than `least` grows the way the drag went.
+ */
+export function dragBox(from: Point, to: Point, square: boolean, least: number): Box {
+  let w = Math.abs(to.x - from.x);
+  let h = Math.abs(to.y - from.y);
+  if (square) w = h = Math.max(w, h);
+  w = Math.max(w, least);
+  h = Math.max(h, least);
+  return { x: to.x < from.x ? from.x - w : from.x, y: to.y < from.y ? from.y - h : from.y, w, h };
+}
+
 export interface ConnectorLike {
   variant: string;
   from: { objectId: string; anchor: Anchor } | null;
