@@ -10,6 +10,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@fontsource-variable/figtree": "^5.3.1",
     "@hocuspocus/provider": "4.11.0",
     "@mirro/shared": "workspace:*",
     "konva": "10.14.0",

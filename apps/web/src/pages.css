@@ -1,0 +1,719 @@
+/* The sign-in and boards pages. Colours come from the variables in index.css. */
+
+.logo {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 24px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+}
+
+.auth button,
+.boards-main button,
+.side button,
+.new-card input {
+  font: inherit;
+  cursor: pointer;
+}
+
+.auth button:disabled,
+.boards-main button:disabled,
+.side button:disabled {
+  opacity: 0.6;
+  cursor: progress;
+}
+
+.auth :focus-visible,
+.boards-main :focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* Sign in. The page scrolls itself, as html, body and #root do not. */
+
+.auth {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 58fr) minmax(0, 42fr);
+  grid-auto-rows: minmax(100%, auto);
+  height: 100%;
+  overflow-y: auto;
+  background: var(--surface);
+  color: var(--text);
+}
+
+.auth-art {
+  position: relative;
+  overflow: hidden;
+  background: var(--art-bg);
+}
+
+.auth-art svg {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.auth-main {
+  display: flex;
+  box-sizing: border-box;
+  padding: 64px 24px 32px;
+}
+
+.auth-form {
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+  width: 100%;
+  max-width: 380px;
+  margin: auto;
+}
+
+.auth-logo {
+  margin-bottom: 18px;
+}
+
+.auth-title {
+  margin: 0;
+  font-size: 40px;
+  font-weight: 800;
+  line-height: 1.05;
+  letter-spacing: -0.02em;
+}
+
+.auth-lead {
+  margin: 8px 0 0;
+  font-size: 16px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+.segmented {
+  display: flex;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 10px;
+  background: var(--chip-bg);
+}
+
+.segmented button {
+  flex: 1;
+  height: 44px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-soft);
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.segmented button[aria-pressed='true'] {
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--shadow-row);
+}
+
+.auth-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.auth-field .input {
+  width: 100%;
+  height: 48px;
+  padding: 0 14px;
+  border-color: var(--muted);
+  border-radius: 10px;
+  font-size: 16px;
+  font-weight: 400;
+}
+
+.auth-field .input:focus-visible {
+  border-color: var(--accent);
+}
+
+.auth-field .input::placeholder,
+.side .input::placeholder {
+  color: var(--muted);
+  opacity: 1;
+}
+
+.auth-submit {
+  height: 50px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--primary-bg);
+  color: var(--on-color);
+  font-size: 16px !important;
+  font-weight: 600 !important;
+}
+
+/* Boards: a sidebar and a main column, each scrolling on its own. */
+
+.boards {
+  display: flex;
+  height: 100%;
+  background: var(--page-bg);
+  color: var(--text);
+}
+
+.side {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 6px;
+  box-sizing: border-box;
+  width: 250px;
+  padding: 28px 18px;
+  overflow-y: auto;
+  background: var(--nav-bg);
+  color: var(--nav-text);
+}
+
+.side :focus-visible {
+  outline: 3px solid var(--nav-text);
+  outline-offset: -3px;
+}
+
+/* A white ring would not show on the white item. */
+.side [aria-current='true']:focus-visible,
+.side .side-button-solid:focus-visible {
+  outline-color: var(--nav-active-text);
+}
+
+.side-logo {
+  padding: 0 12px 26px;
+}
+
+.side-label {
+  margin: 0;
+  padding: 0 12px 6px;
+  color: var(--nav-muted);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.ws-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.side-button {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex: none;
+  min-height: 44px;
+  padding: 6px 12px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--nav-text);
+  font-size: 15px !important;
+  text-align: left;
+}
+
+.ws-list .side-button {
+  width: 100%;
+}
+
+.side-button:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--nav-text) 14%, transparent);
+}
+
+.side-button[aria-current='true'],
+.side-button-solid,
+.side-button-solid:hover:not(:disabled) {
+  background: var(--nav-active-bg);
+  color: var(--nav-active-text);
+  font-weight: 700 !important;
+}
+
+.side-button-solid {
+  justify-content: center;
+}
+
+.ws-square {
+  flex: none;
+  width: 18px;
+  height: 18px;
+}
+
+.ws-name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.ws-default {
+  margin-left: auto;
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.ws-select {
+  display: none;
+}
+
+.ws-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.ws-form .input {
+  width: 100%;
+  min-height: 44px;
+}
+
+.side-user {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: auto;
+  padding: 24px 0 0 12px;
+}
+
+.avatar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  background: #ff9ecb;
+  color: #1d1c1a;
+  font-weight: 700;
+}
+
+.side-name {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.side-signout {
+  margin-left: auto;
+  padding: 6px 8px;
+  font-size: 14px !important;
+  text-decoration: underline;
+  white-space: nowrap;
+}
+
+.boards-main {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 24px;
+  box-sizing: border-box;
+  min-width: 0;
+  padding: 28px clamp(16px, 4vw, 56px) 16px;
+  overflow-y: auto;
+}
+
+.boards-header {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.boards-heading {
+  flex: 1 1 280px;
+  min-width: 0;
+}
+
+.boards-heading h1 {
+  margin: 0;
+  overflow-wrap: anywhere;
+  font-size: clamp(28px, 5vw, 36px);
+  font-weight: 800;
+  line-height: 1.1;
+  letter-spacing: -0.02em;
+}
+
+.boards-heading p {
+  margin: 6px 0 0;
+  color: var(--muted);
+  font-size: 15px;
+}
+
+.members-button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 44px;
+  padding: 0 16px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 15px !important;
+  font-weight: 600 !important;
+}
+
+/* The bell styles itself inline, hence !important. */
+.bell-slot > div > button {
+  justify-content: center;
+  min-width: 44px;
+  height: 44px;
+  border: 0 !important;
+  background: transparent !important;
+  color: var(--text) !important;
+}
+
+.shared-title {
+  margin: 12px 0 -4px;
+  font-size: 22px;
+}
+
+.card-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 270px), 1fr));
+  flex: none;
+  gap: 24px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.card-grid:empty {
+  display: none;
+}
+
+.card,
+.new-card {
+  min-width: 0;
+  border-radius: 14px;
+}
+
+.card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  background: var(--surface);
+  box-shadow: var(--shadow-row);
+}
+
+.card:hover {
+  box-shadow: var(--shadow-card);
+}
+
+.card-link {
+  flex: 1;
+  border-radius: 14px;
+  color: var(--text);
+  text-decoration: none;
+}
+
+.card-cover {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  border-radius: 14px 14px 0 0;
+}
+
+.card-text {
+  display: block;
+  padding: 16px 18px 18px;
+}
+
+.card-text-menu {
+  padding-right: 60px;
+}
+
+.card-title {
+  display: -webkit-box;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  font-size: 18px;
+}
+
+.card-meta {
+  display: block;
+  color: var(--muted);
+  font-size: 14px;
+}
+
+.card-role {
+  text-transform: capitalize;
+}
+
+/* The cover is 16:9, and a percentage margin is a share of the card's width,
+   so this puts the button just under the cover even when the card is stretched. */
+.card-menu {
+  position: absolute;
+  right: 8px;
+  top: 8px;
+  margin-top: 56.25%;
+}
+
+.card-more {
+  width: 44px;
+  height: 44px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px !important;
+  letter-spacing: 1px;
+}
+
+.card-more:hover,
+.card-more[aria-expanded='true'] {
+  background: var(--chip-bg);
+  color: var(--text);
+}
+
+.card-popover {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 4px);
+  z-index: 5;
+  padding: 6px;
+  border: 1px solid var(--border-soft);
+  border-radius: 10px;
+  background: var(--surface);
+  box-shadow: var(--shadow-float);
+}
+
+.card-popover .card-action {
+  min-width: 140px;
+}
+
+.card-action {
+  min-height: 40px;
+  padding: 6px 16px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+}
+
+.card-danger {
+  color: var(--danger);
+}
+
+.card-confirm {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 14px 18px 18px;
+  overflow-wrap: anywhere;
+}
+
+.card-confirm p {
+  width: 100%;
+  margin: 0;
+}
+
+/* The lime card stays lime in dark, so its field stays white. */
+.new-card {
+  display: flex;
+  box-sizing: border-box;
+  min-height: 220px;
+  padding: 22px;
+  background: var(--note);
+  color: var(--note-ink);
+}
+
+.new-card form {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  justify-content: flex-end;
+  gap: 12px;
+}
+
+.new-card h2 {
+  margin: 0 0 auto;
+  font-size: 24px;
+  line-height: 1.1;
+}
+
+.new-card input,
+.new-card button {
+  box-sizing: border-box;
+  width: 100%;
+  height: 46px;
+  border-radius: 10px;
+}
+
+.new-card input {
+  padding: 0 14px;
+  border: 1px solid var(--note-ink);
+  background: #fff;
+  color: #1d1c1a;
+  color-scheme: light;
+  font-size: 16px;
+  cursor: text;
+}
+
+.new-card input::placeholder {
+  color: #5d5a56;
+}
+
+.new-card input:autofill {
+  -webkit-text-fill-color: #1d1c1a;
+  caret-color: #1d1c1a;
+  box-shadow: 0 0 0 1000px #fff inset;
+}
+
+.new-card button {
+  border: 0;
+  background: var(--note-button);
+  color: #fff;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.new-card :focus-visible {
+  outline: 3px solid var(--note-ink);
+  outline-offset: 2px;
+}
+
+/* In the page's flow rather than fixed, so it never covers a card. */
+.health-slot {
+  align-self: flex-end;
+  margin-top: auto;
+}
+
+.health-slot > div {
+  position: static !important;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .card {
+    transition: box-shadow 0.15s;
+  }
+}
+
+@media (max-width: 859px) {
+  .auth {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .auth-art {
+    flex: none;
+    height: 220px;
+  }
+
+  .auth-main {
+    flex: 1 0 auto;
+    padding-top: 28px;
+  }
+
+  .auth-title {
+    font-size: 32px;
+  }
+
+  /* The whole page scrolls, under a compact top bar. */
+  .boards {
+    flex-direction: column;
+    overflow-y: auto;
+  }
+
+  .side {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    width: auto;
+    padding: 12px 16px;
+    overflow: visible;
+  }
+
+  .side-logo {
+    padding: 0;
+  }
+
+  .side-label,
+  .ws-list,
+  .avatar,
+  .side-name {
+    display: none;
+  }
+
+  .ws-select {
+    display: block;
+    order: 1;
+    flex: 1 1 140px;
+    min-width: 0;
+    height: 44px;
+  }
+
+  .ws-new {
+    order: 2;
+  }
+
+  .ws-form {
+    order: 4;
+    width: 100%;
+  }
+
+  .ws-form .input {
+    flex: 1 1 180px;
+    width: auto;
+  }
+
+  .side-user {
+    order: 3;
+    margin: 0 0 0 auto;
+    padding: 0;
+  }
+
+  .boards-main {
+    flex: 1 0 auto;
+    padding-top: 20px;
+    overflow: visible;
+  }
+
+  /* The notification list hangs from the header's right edge, so it stays on screen. */
+  .bell-slot > div {
+    position: static !important;
+  }
+}
+
+/* Too narrow for one row: logo and Sign out, then the workspace controls. */
+@media (max-width: 559px) {
+  .side::after {
+    content: '';
+    width: 100%;
+  }
+
+  .side-user {
+    order: 0;
+  }
+
+  .ws-select,
+  .ws-new {
+    margin-top: -6px;
+  }
+}
+
+/* On dark, the surface colour would make the chosen half look like a hole. */
+:root[data-theme='dark'] .segmented button[aria-pressed='true'] {
+  background: var(--border);
+  color: var(--text);
+}
+
+/* A lime square would vanish on the lime active item, so it gets an outline instead. */
+:root[data-theme='dark'] .side-button[aria-current='true'] .ws-square {
+  box-sizing: border-box;
+  border: 2px solid var(--nav-active-text);
+}

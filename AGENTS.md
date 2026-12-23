@@ -58,6 +58,7 @@ A realtime collaborative whiteboard. The deadline is production by 2026-12-25.
 - **S2.5:** production deploy with Docker Compose behind Caddy.
 - **S3:** share dialog, version history, 2,000-object performance, comments, mentions, notifications.
 - **After S3:** the product limits above, pending email invites, a workspace members dialog, a delete button for board owners, a dotted canvas background, dragging out rectangles, ellipses and frames to size (`dragBox` in `geometry.ts`), see-through fill colours for shapes, and picking the shape before placing it.
+- **S3.5:** the "sticky wall" look, forest green in light and charcoal with lime in dark: a split sign-in page with an illustration, a boards page with a workspace sidebar and cards, and a canvas in the same colours.
 
 Next: S4 (AI facilitator), S5 (hardening), S6 (extras).
 
@@ -69,6 +70,8 @@ Next: S4 (AI facilitator), S5 (hardening), S6 (extras).
 - **Comments live in Postgres, not in the Y.Doc.** The socket only says "comments changed" or "notification", and browsers refetch over REST.
 - **Canvas speed** comes from drawing only what is visible, keeping unchanged objects identical so memoized shapes skip rendering, and dropping text and shadows below 25% zoom. Keep those properties when you touch `ObjectsLayer.tsx`, `object-store.ts` or `viewport.ts`.
 - **Hocuspocus sends "access removed" as a message on a socket that stays open**, so `useBoardSession.ts` handles it itself.
+- **Colours live in two places.** Pages and the canvas background use the variables in `apps/web/src/index.css`; Konva cannot read those, so canvas objects use `board/palette.ts` and `board/sticky.ts`. Change both, for light and dark. Boards store pen and shape fill colours as values, so do not change those; sticky colours are stored by name. New notes are `lime`; the name `default` means yellow and must stay so, because older notes use it. The main colour is lime in dark, so text on it uses `--on-color`, never plain white.
+- **A board card's cover is decoration made from the board's id** (`board-cover.ts`). It does not show what is on the board.
 
 ## Working here
 

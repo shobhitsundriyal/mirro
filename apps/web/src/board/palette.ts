@@ -1,5 +1,6 @@
-// The canvas colours per theme. Konva cannot read CSS variables, so they are spelled out here;
-// the board background is the page's. A theme is per viewer and is never written to the board.
+// The canvas colours per theme. Konva cannot read CSS variables, so they are spelled out here.
+// The board background is --canvas-bg in index.css, not in this file. A theme is per viewer and
+// is never written to the board.
 import type { Theme } from '../theme';
 
 /** The pen's "Black", as stored on the board. */
@@ -52,31 +53,31 @@ export const PALETTES: Record<Theme, Palette> = {
   light: {
     ink: DARK_INK,
     shapeFill: '#ffffff',
-    stroke: '#334155',
-    frameBorder: '#94a3b8',
-    frameTitle: '#475569',
+    stroke: '#1d1c1a',
+    frameBorder: '#8a9a80',
+    frameTitle: '#4c5a46',
     gripFill: '#ffffff',
-    gripBorder: '#d1d5db',
-    gripDot: '#6b7280',
-    accent: '#2563eb',
-    accentWash: 'rgba(37, 99, 235, 0.08)',
+    gripBorder: '#c4c1bc',
+    gripDot: '#5d5a56',
+    accent: '#23492f',
+    accentWash: 'rgba(35, 73, 47, 0.08)',
     handleFill: '#ffffff',
     cursorOutline: '#ffffff',
     onPeerColor: '#ffffff',
   },
   dark: {
-    ink: '#e2e8f0',
-    shapeFill: '#1e293b',
-    stroke: '#cbd5e1',
-    frameBorder: '#64748b',
-    frameTitle: '#cbd5e1',
-    gripFill: '#1e293b',
-    gripBorder: '#475569',
-    gripDot: '#cbd5e1',
-    accent: '#60a5fa',
-    accentWash: 'rgba(96, 165, 250, 0.12)',
-    handleFill: '#1e293b',
-    cursorOutline: '#0f172a',
+    ink: '#f4f2ee',
+    shapeFill: '#242427',
+    stroke: '#f4f2ee',
+    frameBorder: '#85817b',
+    frameTitle: '#d6d2cb',
+    gripFill: '#242427',
+    gripBorder: '#4a4a50',
+    gripDot: '#d6d2cb',
+    accent: '#c5ee5a',
+    accentWash: 'rgba(197, 238, 90, 0.12)',
+    handleFill: '#242427',
+    cursorOutline: '#1d1d20',
     onPeerColor: '#ffffff',
   },
 };

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties, type FormEvent } from 'react';
+import { useEffect, useState, type CSSProperties, type FormEvent } from 'react';
 import {
   hasRole,
   MAX_BOARDS_PER_WORKSPACE,
@@ -9,9 +9,12 @@ import {
 } from '@mirro/shared';
 
 import { api, ApiError } from './api';
+import { NOTE_COLORS } from './board-cover';
 import { deleteLocalCopy, localCopyName } from './board/local-copy';
 import { ShareDialog } from './board/ShareDialog';
+import { BoardCard } from './BoardCard';
 import { HealthChip } from './HealthChip';
+import { Logo } from './Logo';
 import { NotificationBell } from './NotificationBell';
 import { navigate } from './router';
 import { clearSession, getSession } from './session';
@@ -37,6 +40,16 @@ function remember(userId: string, workspaceId: string): void {
     // Not saved, so the choice lasts for this page load only.
   }
 }
+
+const iconButton: CSSProperties = {
+  width: 44,
+  height: 44,
+  justifyContent: 'center',
+  alignItems: 'center',
+  border: 'none',
+  background: 'transparent',
+  color: 'var(--text)',
+};
 
 export function BoardList() {
   const [workspaces, setWorkspaces] = useState<Workspace[] | null>(null);
@@ -141,39 +154,40 @@ export function BoardList() {
   }
 
   return (
-    <main style={{ ...ui.page, alignItems: 'flex-start', height: '100%', overflowY: 'auto' }}>
-      <div
-        style={{ width: '100%', maxWidth: 640, display: 'flex', flexDirection: 'column', gap: 16 }}
-      >
-        <header style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-          <div>
-            <h1 style={ui.heading}>Your boards</h1>
-            <p style={ui.muted}>{user ? `Signed in as ${user.name}` : ''}</p>
-          </div>
-          <div style={{ display: 'flex', gap: 8 }}>
-            <NotificationBell />
-            <ThemeToggle />
-            <button
-              type="button"
-              style={ui.secondaryButton}
-              onClick={() => {
-                clearSession();
-                navigate('/login', { replace: true });
-              }}
-            >
-              Sign out
-            </button>
-          </div>
-        </header>
+    <div className="boards" style={{ fontFamily: ui.page.fontFamily }}>
+      <nav className="side" aria-label="Workspaces">
+        <div className="side-logo">
+          <Logo />
+        </div>
 
         {workspaces && (
-          <div style={{ display: 'flex', gap: 8 }}>
+          <>
+            <p className="side-label">Workspaces</p>
+            <ul className="ws-list">
+              {workspaces.map((w, index) => (
+                <li key={w.id}>
+                  <button
+                    type="button"
+                    className="side-button"
+                    aria-current={w.id === selectedId ? 'true' : undefined}
+                    onClick={() => selectWorkspace(w.id)}
+                  >
+                    <span
+                      aria-hidden="true"
+                      className="ws-square"
+                      style={{ background: NOTE_COLORS[index % NOTE_COLORS.length] }}
+                    />
+                    <span className="ws-name">{w.name}</span>
+                    {w.isDefault && <span className="ws-default">(default)</span>}
+                  </button>
+                </li>
+              ))}
+            </ul>
             <select
               aria-label="Workspace"
-              className="input"
+              className="input ws-select"
               value={selectedId ?? ''}
               onChange={(e) => selectWorkspace(e.target.value)}
-              style={{ flex: 1 }}
             >
               {workspaces.map((w) => (
                 <option key={w.id} value={w.id}>
@@ -181,58 +195,91 @@ export function BoardList() {
                 </option>
               ))}
             </select>
-            <button type="button" style={ui.secondaryButton} onClick={() => setNewOpen(!newOpen)}>
+            <button
+              type="button"
+              className="side-button ws-new"
+              aria-expanded={newOpen}
+              onClick={() => setNewOpen(!newOpen)}
+            >
+              <Icon path="M12 5v14M5 12h14" />
               New workspace
             </button>
-            {selected?.role === 'owner' && (
-              <button type="button" style={ui.secondaryButton} onClick={() => setMembersOpen(true)}>
-                Members
-              </button>
+            {newOpen && (
+              <form className="ws-form" onSubmit={createWorkspace}>
+                <input
+                  aria-label="New workspace name"
+                  placeholder="Workspace name"
+                  value={newName}
+                  onChange={(e) => setNewName(e.target.value)}
+                  className="input"
+                />
+                <button
+                  type="submit"
+                  disabled={creatingWorkspace}
+                  className="side-button side-button-solid"
+                >
+                  Create
+                </button>
+                <button type="button" className="side-button" onClick={() => setNewOpen(false)}>
+                  Cancel
+                </button>
+              </form>
+            )}
+          </>
+        )}
+
+        <div className="side-user">
+          {user && (
+            <>
+              <span aria-hidden="true" className="avatar">
+                {[...user.name][0]?.toUpperCase()}
+              </span>
+              <span className="side-name">{user.name}</span>
+            </>
+          )}
+          <button
+            type="button"
+            className="side-button side-signout"
+            onClick={() => {
+              clearSession();
+              navigate('/login', { replace: true });
+            }}
+          >
+            Sign out
+          </button>
+        </div>
+      </nav>
+
+      <main className="boards-main">
+        <header className="boards-header">
+          <div className="boards-heading">
+            <h1>{selected?.name ?? 'Your boards'}</h1>
+            {selected && boardsHere && (
+              <p>
+                {boardsHere.length} of {MAX_BOARDS_PER_WORKSPACE} boards used
+              </p>
             )}
           </div>
-        )}
-
-        {newOpen && (
-          <form onSubmit={createWorkspace} style={{ display: 'flex', gap: 8 }}>
-            <input
-              aria-label="New workspace name"
-              placeholder="Workspace name"
-              value={newName}
-              onChange={(e) => setNewName(e.target.value)}
-              className="input"
-              style={{ flex: 1 }}
-            />
-            <button type="submit" disabled={creatingWorkspace} style={ui.primaryButton}>
-              Create
+          {selected?.role === 'owner' && (
+            <button type="button" className="members-button" onClick={() => setMembersOpen(true)}>
+              <Icon path="M3 20a6 6 0 0 1 12 0M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7M17 14a5 5 0 0 1 4 6M16 4.5a3.5 3.5 0 0 1 0 6" />
+              Members
             </button>
-            <button type="button" style={ui.secondaryButton} onClick={() => setNewOpen(false)}>
-              Cancel
-            </button>
-          </form>
-        )}
+          )}
+          <div className="bell-slot">
+            <NotificationBell />
+          </div>
+          <ThemeToggle style={iconButton} />
+        </header>
 
-        {selected &&
-          (!canCreate ? (
-            <p style={ui.muted}>You can only view boards in this workspace.</p>
-          ) : isFull ? (
-            <p style={ui.muted}>
-              This workspace has reached its limit of {MAX_BOARDS_PER_WORKSPACE} boards.
-            </p>
-          ) : (
-            <form onSubmit={createBoard} style={{ display: 'flex', gap: 8 }}>
-              <input
-                aria-label="New board title"
-                placeholder="New board title"
-                value={title}
-                onChange={(e) => setTitle(e.target.value)}
-                className="input"
-                style={{ flex: 1 }}
-              />
-              <button type="submit" disabled={creatingBoard} style={ui.primaryButton}>
-                Create board
-              </button>
-            </form>
-          ))}
+        {selected && !canCreate && (
+          <p style={ui.muted}>You can only view boards in this workspace.</p>
+        )}
+        {selected && canCreate && isFull && (
+          <p style={ui.muted}>
+            This workspace has reached its limit of {MAX_BOARDS_PER_WORKSPACE} boards.
+          </p>
+        )}
 
         {error && (
           <p role="alert" style={ui.error}>
@@ -241,21 +288,51 @@ export function BoardList() {
         )}
 
         {boards === null && !error && <p style={ui.muted}>Loading…</p>}
+
+        <ul className="card-grid">
+          {canCreate && !isFull && (
+            <li className="new-card">
+              <form onSubmit={createBoard}>
+                <h2>Start a new board</h2>
+                <input
+                  aria-label="New board title"
+                  placeholder="Board title"
+                  value={title}
+                  onChange={(e) => setTitle(e.target.value)}
+                />
+                <button type="submit" disabled={creatingBoard}>
+                  Create board
+                </button>
+              </form>
+            </li>
+          )}
+          {boardsHere?.map((board) => (
+            <BoardCard key={board.id} board={board} onDeleted={removeBoard} />
+          ))}
+        </ul>
+
         {boardsHere?.length === 0 && (
           <p style={ui.muted}>
             {canCreate ? 'No boards yet. Create one above.' : 'No boards yet.'}
           </p>
         )}
 
-        <BoardLinks boards={boardsHere ?? []} onDeleted={removeBoard} />
-
         {shared.length > 0 && (
           <>
-            <h2 style={{ margin: 0, fontSize: 16 }}>Shared with you</h2>
-            <BoardLinks boards={shared} onDeleted={removeBoard} />
+            <h2 className="shared-title">Shared with you</h2>
+            <ul className="card-grid">
+              {shared.map((board) => (
+                <BoardCard key={board.id} board={board} onDeleted={removeBoard} />
+              ))}
+            </ul>
           </>
         )}
-      </div>
+
+        <div className="health-slot">
+          <HealthChip />
+        </div>
+      </main>
+
       {membersOpen && selected && user && (
         <ShareDialog
           scope={{ kind: 'workspace', id: selected.id }}
@@ -263,153 +340,24 @@ export function BoardList() {
           onClose={() => setMembersOpen(false)}
         />
       )}
-      <HealthChip />
-    </main>
+    </div>
   );
 }
 
-function BoardLinks({
-  boards,
-  onDeleted,
-}: {
-  boards: Board[];
-  onDeleted: (boardId: string) => void;
-}) {
+function Icon({ path }: { path: string }) {
   return (
-    <ul
-      style={{
-        listStyle: 'none',
-        padding: 0,
-        margin: 0,
-        display: 'flex',
-        flexDirection: 'column',
-        gap: 8,
-      }}
+    <svg
+      aria-hidden="true"
+      width="20"
+      height="20"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
     >
-      {boards.map((board) => (
-        <BoardRow key={board.id} board={board} onDeleted={onDeleted} />
-      ))}
-    </ul>
-  );
-}
-
-const rowStyle: CSSProperties = {
-  display: 'flex',
-  alignItems: 'center',
-  background: 'var(--surface)',
-  borderRadius: 8,
-  boxShadow: 'var(--shadow-row)',
-  fontFamily: ui.page.fontFamily,
-};
-
-const dangerButton: CSSProperties = { ...ui.secondaryButton, color: 'var(--danger)' };
-
-/** A link to a board. Its owner can delete it, after confirming in the same row. */
-function BoardRow({ board, onDeleted }: { board: Board; onDeleted: (boardId: string) => void }) {
-  const [confirming, setConfirming] = useState(false);
-  const [deleting, setDeleting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const deleteRef = useRef<HTMLButtonElement>(null);
-  const cancelRef = useRef<HTMLButtonElement>(null);
-  const cancelled = useRef(false);
-
-  // Cancel is the safe default, also after a failure, as disabling the buttons dropped the focus.
-  useEffect(() => {
-    if (confirming && !deleting) cancelRef.current?.focus();
-    if (!confirming && cancelled.current) {
-      cancelled.current = false;
-      deleteRef.current?.focus();
-    }
-  }, [confirming, deleting]);
-
-  function cancel() {
-    cancelled.current = true;
-    setConfirming(false);
-    setError(null);
-  }
-
-  async function deleteBoard() {
-    setError(null);
-    setDeleting(true);
-    try {
-      await api.deleteBoard(board.id);
-    } catch (err) {
-      // A 404 means it is already gone, which is what was asked for.
-      if (!(err instanceof ApiError && err.status === 404)) {
-        setError(err instanceof ApiError ? err.message : 'Could not delete the board');
-        setDeleting(false);
-        return;
-      }
-    }
-    onDeleted(board.id);
-  }
-
-  if (confirming) {
-    return (
-      <li
-        style={{ ...rowStyle, flexWrap: 'wrap', gap: 8, padding: '8px 8px 8px 14px' }}
-        onKeyDown={(e) => {
-          if (e.key === 'Escape' && !deleting) cancel();
-        }}
-      >
-        <span style={{ flex: 1, minWidth: 200 }}>
-          Delete “{board.title}” for everyone? This cannot be undone.
-        </span>
-        <button type="button" disabled={deleting} style={dangerButton} onClick={deleteBoard}>
-          Delete
-        </button>
-        <button
-          ref={cancelRef}
-          type="button"
-          disabled={deleting}
-          style={ui.secondaryButton}
-          onClick={cancel}
-        >
-          Cancel
-        </button>
-        {error && (
-          <p role="alert" style={{ ...ui.error, width: '100%' }}>
-            {error}
-          </p>
-        )}
-      </li>
-    );
-  }
-
-  return (
-    <li style={rowStyle}>
-      <a
-        href={`/boards/${board.id}`}
-        onClick={(e) => {
-          e.preventDefault();
-          navigate(`/boards/${board.id}`);
-        }}
-        style={{
-          flex: 1,
-          minWidth: 0,
-          display: 'flex',
-          justifyContent: 'space-between',
-          gap: 8,
-          padding: '12px 14px',
-          borderRadius: 8,
-          color: 'var(--text)',
-          textDecoration: 'none',
-        }}
-      >
-        <span>{board.title}</span>
-        <span style={ui.muted}>{board.role}</span>
-      </a>
-      {board.role === 'owner' && (
-        <button
-          ref={deleteRef}
-          type="button"
-          aria-label={`Delete ${board.title}`}
-          style={{ ...dangerButton, marginRight: 8 }}
-          onClick={() => setConfirming(true)}
-        >
-          Delete
-        </button>
-      )}
-    </li>
+      <path d={path} />
+    </svg>
   );
 }

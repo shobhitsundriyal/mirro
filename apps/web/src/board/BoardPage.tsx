@@ -560,7 +560,13 @@ function BoardView({ board, user, token }: { board: Board; user: User; token: st
                           style={{ ...ui.secondaryButton, ...pressedStyle(tool === entry.tool) }}
                         >
                           {entry.label}{' '}
-                          <span style={{ color: 'var(--faint)' }}>{entry.key.toUpperCase()}</span>
+                          <span
+                            style={{
+                              color: tool === entry.tool ? 'inherit' : 'var(--faint)',
+                            }}
+                          >
+                            {entry.key.toUpperCase()}
+                          </span>
                         </button>
                       ))}
                     </nav>
@@ -717,7 +723,7 @@ function Presence({ peers }: { peers: Peer[] }) {
             height: 26,
             borderRadius: '50%',
             background: peer.color,
-            color: 'var(--on-color)',
+            color: 'var(--on-peer)',
             fontSize: 12,
             display: 'inline-flex',
             alignItems: 'center',
@@ -765,6 +771,9 @@ function PropertiesPanel({
 }) {
   const single = selected.length === 1 ? selected[0] : undefined;
   const variants: readonly string[] = single ? OBJECT_VARIANTS[single.type as ObjectType] : [];
+  // For notes, lime comes first as it is what new ones get, and 'default' is called by its colour.
+  const sticky = single?.type === 'sticky';
+  const styles = sticky ? ['lime', ...variants.filter((variant) => variant !== 'lime')] : variants;
 
   const shapes = selected.filter((object) => object.type === 'rect' || object.type === 'ellipse');
   const fillShapes = (fill: string | null) =>
@@ -807,9 +816,9 @@ function PropertiesPanel({
             onChange={(event) => onVariant(single.id, event.target.value)}
             className="input"
           >
-            {variants.map((variant) => (
+            {styles.map((variant) => (
               <option key={variant} value={variant}>
-                {variant}
+                {sticky && variant === 'default' ? 'yellow' : variant}
               </option>
             ))}
           </select>
@@ -898,9 +907,9 @@ function PropertiesPanel({
 }
 
 const pressedStyle = (pressed: boolean): CSSProperties => ({
-  background: pressed ? 'var(--pressed-bg)' : 'var(--surface)',
+  background: pressed ? 'var(--tool-on-bg)' : 'var(--surface)',
   borderColor: pressed ? 'var(--accent)' : 'var(--border)',
-  color: pressed ? 'var(--pressed-text)' : 'var(--text-soft)',
+  color: pressed ? 'var(--tool-on-text)' : 'var(--text-soft)',
 });
 
 const groupStyle: CSSProperties = { display: 'flex', flexDirection: 'column', gap: 6 };

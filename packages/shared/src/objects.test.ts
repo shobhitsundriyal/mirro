@@ -16,6 +16,11 @@ describe('createObjectInputSchema', () => {
     expect(accepts({ ...base, type, variant: 'default' })).toBe(true);
   });
 
+  it('accepts lime for a sticky note only', () => {
+    expect(accepts({ ...base, type: 'sticky', variant: 'lime' })).toBe(true);
+    expect(accepts({ ...base, type: 'rect', variant: 'lime' })).toBe(false);
+  });
+
   it('accepts a matching variant and rejects a mismatched one', () => {
     expect(accepts({ ...base, variant: 'diamond' })).toBe(true);
     expect(accepts({ ...base, type: 'sticky', variant: 'diamond' })).toBe(false);

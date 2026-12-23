@@ -1,7 +1,7 @@
 // Shared inline styles for the screens around the canvas. The canvas itself is Konva.
 import type { CSSProperties } from 'react';
 
-const font = 'system-ui, -apple-system, "Segoe UI", sans-serif';
+const font = '"Figtree Variable", system-ui, -apple-system, "Segoe UI", sans-serif';
 
 export const ui = {
   page: {

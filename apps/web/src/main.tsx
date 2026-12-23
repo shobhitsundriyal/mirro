@@ -1,7 +1,9 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { App } from './App';
+import '@fontsource-variable/figtree';
 import './index.css';
+import './pages.css';
 // Applies the theme and keeps it in step with the system and other tabs.
 import './theme';
 

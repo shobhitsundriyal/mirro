@@ -14,8 +14,8 @@ export const objectTypeSchema = z.enum(OBJECT_TYPES);
 export type ObjectType = z.infer<typeof objectTypeSchema>;
 
 export const OBJECT_VARIANTS = {
-  // 'default' is the yellow note, which makes six colours in total.
-  sticky: ['default', 'pink', 'orange', 'green', 'blue', 'purple'],
+  // 'default' is yellow, kept for notes already on boards; seven colours in total.
+  sticky: ['default', 'lime', 'pink', 'orange', 'green', 'blue', 'purple'],
   rect: ['default', 'rounded', 'diamond', 'cylinder', 'cloud', 'parallelogram', 'server'],
   ellipse: ['default', 'circle', 'actor'],
   text: ['default', 'heading', 'body'],

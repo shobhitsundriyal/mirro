@@ -13,6 +13,13 @@ function board() {
 }
 
 describe('createShape', () => {
+  it('makes new notes lime and leaves other shapes on their default', () => {
+    const { doc } = board();
+    createShape(doc, 'sticky', { x: 0, y: 0 }, 'u1');
+    createShape(doc, 'rect', { x: 300, y: 0 }, 'u1');
+    expect(listObjects(doc)).toMatchObject([{ variant: 'lime' }, { variant: 'default' }]);
+  });
+
   it('creates exactly the box it is given, in whole units', () => {
     const { doc } = board();
     createShape(doc, 'rect', { x: 10.4, y: -20.6, w: 33.2, h: 250.7 }, 'u1');

@@ -111,7 +111,8 @@ export function createShape(
   /** The centre, for the default size, or the whole box. */
   at: Point | Box,
   createdBy: string,
-  variant: Variant = 'default',
+  /** New notes are lime; 'default' is the yellow of notes made before. */
+  variant: Variant = type === 'sticky' ? 'lime' : 'default',
 ): string {
   const { text } = DEFAULT_SIZE[type];
   const { w, h } = VARIANT_SIZE[variant] ?? DEFAULT_SIZE[type];

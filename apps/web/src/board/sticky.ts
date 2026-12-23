@@ -2,12 +2,13 @@
 import type { BoardObject } from '@mirro/shared';
 
 const STICKY_COLORS: Record<string, string> = {
-  default: '#fde68a',
-  pink: '#fbcfe8',
-  orange: '#fed7aa',
-  green: '#bbf7d0',
-  blue: '#bfdbfe',
-  purple: '#ddd6fe',
+  default: '#ffd84d',
+  lime: '#c5ee5a',
+  pink: '#ff9ecb',
+  orange: '#ffab6b',
+  green: '#8ce0a8',
+  blue: '#9cc4ff',
+  purple: '#c9b1ff',
 };
 
 export function stickyFill({ fill, variant }: Pick<BoardObject, 'fill' | 'variant'>): string {

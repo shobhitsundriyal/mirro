@@ -1356,6 +1356,8 @@ export function Canvas(props: CanvasProps) {
               resizeEnabled={canResize}
               listening={!spaceDown && activeTool !== 'draw' && activeTool !== 'comment'}
               keepRatio={false}
+              // A gap, so that the outline also shows on an object of the accent's colour.
+              padding={5}
               borderStroke={palette.accent}
               anchorStroke={palette.accent}
               anchorFill={palette.handleFill}

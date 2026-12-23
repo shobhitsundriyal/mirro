@@ -2,10 +2,17 @@ import { useState, type FormEvent } from 'react';
 import { loginBodySchema, signupBodySchema } from '@mirro/shared';
 
 import { api, ApiError } from './api';
+import { AuthArt } from './AuthArt';
+import { Logo } from './Logo';
 import { navigate } from './router';
 import { saveSession } from './session';
 import { ThemeToggle } from './ThemeToggle';
 import { ui } from './ui';
+
+const MODES = [
+  ['login', 'Sign in'],
+  ['signup', 'Sign up'],
+] as const;
 
 interface AuthScreenProps {
   /** Where to go after signing in, e.g. a board the user was sent here from. */
@@ -52,67 +59,101 @@ export function AuthScreen({ next }: AuthScreenProps) {
   }
 
   return (
-    <main style={ui.page}>
-      <ThemeToggle style={{ position: 'fixed', top: 12, right: 12 }} />
-      <form onSubmit={submit} style={ui.card}>
-        <h1 style={ui.heading}>Mirro</h1>
-        <p style={ui.muted}>{mode === 'login' ? 'Sign in to your boards' : 'Create an account'}</p>
+    <div className="auth" style={{ fontFamily: ui.page.fontFamily }}>
+      <div className="auth-art">
+        <AuthArt />
+      </div>
+      <main className="auth-main">
+        <form onSubmit={submit} className="auth-form">
+          <div className="auth-logo">
+            <Logo />
+          </div>
+          <div>
+            <h1 className="auth-title">
+              {mode === 'login' ? 'Welcome back' : 'Create your account'}
+            </h1>
+            <p className="auth-lead">
+              {mode === 'login'
+                ? 'Sign in to pick up where your team left off.'
+                : 'You get your own workspace right away.'}
+            </p>
+          </div>
 
-        <label style={ui.label}>
-          Email
-          <input
-            type="email"
-            autoComplete="email"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            className="input"
-          />
-        </label>
+          <div className="segmented" role="group" aria-label="Sign in or sign up">
+            {MODES.map(([value, label]) => (
+              <button
+                key={value}
+                type="button"
+                aria-pressed={mode === value}
+                onClick={() => {
+                  setError(null);
+                  setMode(value);
+                }}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
 
-        {mode === 'signup' && (
-          <label style={ui.label}>
-            Name
+          {mode === 'signup' && (
+            <label className="auth-field">
+              Name
+              <input
+                autoComplete="name"
+                placeholder="Your name"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                className="input"
+              />
+            </label>
+          )}
+
+          <label className="auth-field">
+            Email
             <input
-              autoComplete="name"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
+              type="email"
+              autoComplete="email"
+              placeholder="you@company.com"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
               className="input"
             />
           </label>
-        )}
 
-        <label style={ui.label}>
-          Password
-          <input
-            type="password"
-            autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            className="input"
-          />
-        </label>
+          <label className="auth-field">
+            Password
+            <input
+              type="password"
+              autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
+              placeholder={mode === 'login' ? 'Your password' : 'Choose a password'}
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              className="input"
+            />
+          </label>
 
-        {error && (
-          <p role="alert" style={ui.error}>
-            {error}
-          </p>
-        )}
+          {error && (
+            <p role="alert" style={ui.error}>
+              {error}
+            </p>
+          )}
 
-        <button type="submit" disabled={busy} style={ui.primaryButton}>
-          {mode === 'login' ? 'Sign in' : 'Sign up'}
-        </button>
-
-        <button
-          type="button"
-          style={ui.linkButton}
-          onClick={() => {
-            setError(null);
-            setMode(mode === 'login' ? 'signup' : 'login');
-          }}
-        >
-          {mode === 'login' ? 'No account yet? Sign up' : 'Have an account? Sign in'}
-        </button>
-      </form>
-    </main>
+          <button type="submit" disabled={busy} className="auth-submit">
+            {mode === 'login' ? 'Sign in' : 'Create account'}
+          </button>
+        </form>
+      </main>
+      <ThemeToggle
+        style={{
+          position: 'absolute',
+          top: 12,
+          right: 12,
+          width: 40,
+          height: 40,
+          justifyContent: 'center',
+          alignItems: 'center',
+        }}
+      />
+    </div>
   );
 }
