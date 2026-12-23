@@ -14,6 +14,8 @@ import {
   type ObjectType,
   type ReorderDirection,
   type UpdateObjectInput,
+  type Variant,
+  OBJECT_VARIANTS,
 } from '@mirro/shared';
 import type * as Y from 'yjs';
 
@@ -31,6 +33,18 @@ export const DEFAULT_SIZE: Record<
   text: { w: 200, h: 40, text: 'Text' },
   frame: { w: 420, h: 300, text: 'Frame' },
 };
+
+/** The variants whose proportions differ from their type's: a circle's sides are equal. */
+const VARIANT_SIZE: Partial<Record<Variant, { w: number; h: number }>> = {
+  circle: { w: 100, h: 100 },
+  actor: { w: 60, h: 110 },
+};
+
+/** The variant each shape tool places. */
+export interface ShapeChoice {
+  rect: (typeof OBJECT_VARIANTS)['rect'][number];
+  ellipse: (typeof OBJECT_VARIANTS)['ellipse'][number];
+}
 
 /** The topmost frame under a point. `objects` is back to front, as listObjects returns it. */
 export function frameAt(objects: readonly BoardObject[], point: Point): BoardObject | undefined {
@@ -97,8 +111,10 @@ export function createShape(
   /** The centre, for the default size, or the whole box. */
   at: Point | Box,
   createdBy: string,
+  variant: Variant = 'default',
 ): string {
-  const { w, h, text } = DEFAULT_SIZE[type];
+  const { text } = DEFAULT_SIZE[type];
+  const { w, h } = VARIANT_SIZE[variant] ?? DEFAULT_SIZE[type];
   const box = 'w' in at ? at : { x: at.x - w / 2, y: at.y - h / 2, w, h };
   return createItem(
     doc,
@@ -109,6 +125,7 @@ export function createShape(
       w: Math.round(box.w),
       h: Math.round(box.h),
       text,
+      variant,
     },
     createdBy,
   );

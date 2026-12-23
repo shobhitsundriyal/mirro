@@ -1,7 +1,7 @@
 // The board canvas: a Konva stage with three layers (objects, tools, presence). Pan and zoom
 // are applied to the stage directly, not through React state, so a pan does not re-render shapes.
 // Only objects near the screen are mounted (see viewport.ts).
-import { getObjectsMap, type BoardObject } from '@mirro/shared';
+import { getObjectsMap, type BoardObject, type Variant } from '@mirro/shared';
 import Konva from 'konva';
 import {
   useCallback,
@@ -62,6 +62,7 @@ import {
   moveObjects,
   resizeObjects,
   type Move,
+  type ShapeChoice,
 } from './ops';
 import { textLayout } from './text-layout';
 import {
@@ -104,6 +105,8 @@ interface Stroke {
 interface Placement {
   pointerId: number;
   kind: DragTool;
+  /** As chosen at the press. */
+  variant: Variant;
   /** The press, on the board and on screen. */
   from: Point;
   clientX: number;
@@ -176,6 +179,7 @@ export interface CanvasProps {
   editable: boolean;
   tool: Tool;
   pen: Pen;
+  shapes: ShapeChoice;
   onToolDone: () => void;
   selection: string[];
   onSelectionChange: (ids: string[]) => void;
@@ -201,6 +205,7 @@ export function Canvas(props: CanvasProps) {
     editable,
     tool,
     pen,
+    shapes,
     onToolDone,
     selection,
     onSelectionChange,
@@ -660,8 +665,11 @@ export function Canvas(props: CanvasProps) {
       Math.hypot(event.clientX - placement.clientX, event.clientY - placement.clientY) >=
       Konva.dragDistance;
     if (!placement.dragged) return null;
-    const box = dragBox(placement.from, to, event.shiftKey, MIN_SIDE);
-    if (placement.kind === 'ellipse') {
+    const { kind, variant } = placement;
+    const square = event.shiftKey || variant === 'circle';
+    const box = dragBox(placement.from, to, square, MIN_SIDE);
+    // A person is not round, so it gets the plain rectangle.
+    if (kind === 'ellipse' && variant !== 'actor') {
       ellipsePreviewRef.current?.setAttrs({
         x: box.x + box.w / 2,
         y: box.y + box.h / 2,
@@ -688,7 +696,7 @@ export function Canvas(props: CanvasProps) {
     const box = extendPlacement(event);
     dropPlacement();
     // A click gets the default size, centred on the press.
-    placeRef.current(placement.kind, box ?? placement.from);
+    placeRef.current(placement.kind, box ?? placement.from, placement.variant);
   }
 
   function startPlacement(event: PointerEvent, from: Point, kind: DragTool): void {
@@ -707,6 +715,7 @@ export function Canvas(props: CanvasProps) {
     placementRef.current = {
       pointerId,
       kind,
+      variant: kind === 'frame' ? 'default' : shapes[kind],
       from,
       clientX,
       clientY,
@@ -745,9 +754,9 @@ export function Canvas(props: CanvasProps) {
   }
 
   /** `at` is the centre for a shape of the default size, or the exact box. */
-  function place(kind: ShapeTool, at: Point | Box): void {
+  function place(kind: ShapeTool, at: Point | Box, variant?: Variant): void {
     undoManager.stopCapturing();
-    const id = createShape(doc, kind, at, userId);
+    const id = createShape(doc, kind, at, userId, variant);
     undoManager.stopCapturing();
     onSelectionChange([id]);
     onToolDone();

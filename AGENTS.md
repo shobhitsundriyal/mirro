@@ -57,7 +57,7 @@ A realtime collaborative whiteboard. The deadline is production by 2026-12-25.
 - **S2:** canvas with six object types, cursors, per-user undo, offline editing, dark mode, default workspace.
 - **S2.5:** production deploy with Docker Compose behind Caddy.
 - **S3:** share dialog, version history, 2,000-object performance, comments, mentions, notifications.
-- **After S3:** the product limits above, pending email invites, a workspace members dialog, a delete button for board owners, a dotted canvas background, and dragging out rectangles, ellipses and frames to size (`dragBox` in `geometry.ts`), and see-through fill colours for shapes.
+- **After S3:** the product limits above, pending email invites, a workspace members dialog, a delete button for board owners, a dotted canvas background, dragging out rectangles, ellipses and frames to size (`dragBox` in `geometry.ts`), see-through fill colours for shapes, and picking the shape before placing it.
 
 Next: S4 (AI facilitator), S5 (hardening), S6 (extras).
 

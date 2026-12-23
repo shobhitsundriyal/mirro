@@ -33,6 +33,34 @@ describe('createShape', () => {
   });
 });
 
+describe('createShape with a variant', () => {
+  it('stores it for a click and for a box, and is undone in one step', () => {
+    const { doc, undoManager } = board();
+    createShape(doc, 'rect', { x: 0, y: 0 }, 'u1', 'diamond');
+    undoManager.stopCapturing();
+    const earlier = listObjects(doc);
+
+    createShape(doc, 'ellipse', { x: 300, y: 0, w: 90, h: 40 }, 'u1', 'actor');
+    expect(listObjects(doc)).toMatchObject([
+      { variant: 'diamond', w: 160, h: 100 },
+      { variant: 'actor', w: 90, h: 40 },
+    ]);
+
+    undoManager.undo();
+    expect(listObjects(doc)).toEqual(earlier);
+  });
+
+  it('gives a clicked circle and person their own size, centred on the click', () => {
+    const { doc } = board();
+    createShape(doc, 'ellipse', { x: 0, y: 0 }, 'u1', 'circle');
+    createShape(doc, 'ellipse', { x: 300, y: 0 }, 'u1', 'actor');
+    expect(listObjects(doc)).toMatchObject([
+      { variant: 'circle', x: -50, y: -50, w: 100, h: 100 },
+      { variant: 'actor', x: 270, y: -55, w: 60, h: 110 },
+    ]);
+  });
+});
+
 describe('setFill', () => {
   it('fills several shapes, and is undone in one step', () => {
     const { doc, undoManager } = board();

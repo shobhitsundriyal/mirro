@@ -36,6 +36,7 @@ import {
   setFill,
   setParents,
   updateFields,
+  type ShapeChoice,
 } from './ops';
 import { DEFAULT_PEN_COLOR, PEN_COLORS, SHAPE_FILLS } from './palette';
 import { pinsOf, type Pin } from './pins';
@@ -82,6 +83,42 @@ const PEN_SIZES: { variant: Pen['variant']; label: string }[] = [
   { variant: 'thick', label: 'Thick' },
   { variant: 'marker', label: 'Marker' },
 ];
+
+/** The choices for each shape tool, with an outline of each on a 24 by 24 grid. */
+const SHAPE_OPTIONS: {
+  [Tool in keyof ShapeChoice]: { variant: ShapeChoice[Tool]; label: string; path: string }[];
+} = {
+  rect: [
+    { variant: 'default', label: 'Rectangle', path: 'M3 6h18v12H3z' },
+    {
+      variant: 'rounded',
+      label: 'Rounded rectangle',
+      path: 'M8 6h8a5 5 0 0 1 5 5v2a5 5 0 0 1-5 5H8a5 5 0 0 1-5-5v-2a5 5 0 0 1 5-5z',
+    },
+    { variant: 'diamond', label: 'Diamond', path: 'M12 3l9 9-9 9-9-9z' },
+    {
+      variant: 'cylinder',
+      label: 'Cylinder',
+      path: 'M4 6a8 3 0 1 0 16 0a8 3 0 1 0-16 0v12a8 3 0 0 0 16 0V6',
+    },
+    {
+      variant: 'cloud',
+      label: 'Cloud',
+      path: 'M7 18a4 4 0 0 1-.5-8A5.5 5.5 0 0 1 17 9a4.5 4.5 0 0 1 0 9z',
+    },
+    { variant: 'parallelogram', label: 'Parallelogram', path: 'M7 6h15l-5 12H2z' },
+    { variant: 'server', label: 'Server', path: 'M5 3h14v18H5zM5 9h14M5 15h14' },
+  ],
+  ellipse: [
+    { variant: 'default', label: 'Ellipse', path: 'M2 12a10 7 0 1 0 20 0a10 7 0 1 0-20 0' },
+    { variant: 'circle', label: 'Circle', path: 'M3 12a9 9 0 1 0 18 0a9 9 0 1 0-18 0' },
+    {
+      variant: 'actor',
+      label: 'Person',
+      path: 'M9 5a3 3 0 1 0 6 0a3 3 0 1 0-6 0M12 8v8M6 11h12M12 16l-5 6M12 16l5 6',
+    },
+  ],
+};
 
 // Constants, because Canvas republishes the selection whenever the array changes.
 const NO_PEERS: Peer[] = [];
@@ -166,6 +203,7 @@ function BoardView({ board, user, token }: { board: Board; user: User; token: st
   const [selection, setSelection] = useState<string[]>([]);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [pen, setPen] = useState<Pen>({ color: PEN_COLORS[0]!.value, variant: 'default' });
+  const [shapes, setShapes] = useState<ShapeChoice>({ rect: 'default', ellipse: 'default' });
   const clipboard = useRef<BoardObject[]>([]);
   // What is docked beside the canvas.
   const [panel, setPanel] = useState<'history' | 'comments' | null>(null);
@@ -461,6 +499,7 @@ function BoardView({ board, user, token }: { board: Board; user: User; token: st
                   editable={editable && !preview}
                   tool={preview ? 'select' : tool}
                   pen={pen}
+                  shapes={shapes}
                   onToolDone={() => setTool('select')}
                   pending={pending}
                   onPendingChange={setPending}
@@ -504,6 +543,9 @@ function BoardView({ board, user, token }: { board: Board; user: User; token: st
                 <div style={barsStyle}>
                   {editable && !preview && tool === 'draw' && (
                     <PenBar pen={pen} onChange={setPen} />
+                  )}
+                  {editable && !preview && (tool === 'rect' || tool === 'ellipse') && (
+                    <ShapeBar tool={tool} shapes={shapes} onChange={setShapes} />
                   )}
 
                   {commentable && !preview && (
@@ -575,6 +617,51 @@ function PenBar({ pen, onChange }: { pen: Pen; onChange: (pen: Pen) => void }) {
           style={{ ...ui.secondaryButton, ...pressedStyle(pen.variant === size.variant) }}
         >
           {size.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function ShapeBar({
+  tool,
+  shapes,
+  onChange,
+}: {
+  tool: keyof ShapeChoice;
+  shapes: ShapeChoice;
+  onChange: (shapes: ShapeChoice) => void;
+}) {
+  return (
+    <div aria-label="Shapes" role="group" style={penBarStyle}>
+      {SHAPE_OPTIONS[tool].map((option) => (
+        <button
+          key={option.variant}
+          type="button"
+          aria-label={option.label}
+          title={option.label}
+          aria-pressed={shapes[tool] === option.variant}
+          onClick={() => onChange({ ...shapes, [tool]: option.variant })}
+          style={{
+            ...ui.secondaryButton,
+            ...pressedStyle(shapes[tool] === option.variant),
+            display: 'flex',
+            padding: 6,
+          }}
+        >
+          <svg
+            aria-hidden
+            width={22}
+            height={22}
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth={1.8}
+            strokeLinejoin="round"
+            strokeLinecap="round"
+          >
+            <path d={option.path} />
+          </svg>
         </button>
       ))}
     </div>
@@ -711,7 +798,8 @@ function PropertiesPanel({
       <strong style={{ textTransform: 'capitalize' }}>
         {single ? single.type : `${selected.length} items`}
       </strong>
-      {single && variants.length > 1 && (
+      {/* A shape is chosen before it is placed, from the bar. */}
+      {single && single.type !== 'rect' && single.type !== 'ellipse' && variants.length > 1 && (
         <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 13 }}>
           Style
           <select
@@ -864,7 +952,7 @@ const barsStyle: CSSProperties = {
   padding: '8px 12px 16px',
 };
 
-/** What the toolbar and the pen bar share: no wider than the canvas, wrapping when they must. */
+/** What the toolbar and the option bars share: no wider than the canvas, wrapping when they must. */
 const barStyle: CSSProperties = {
   display: 'flex',
   flexWrap: 'wrap',
