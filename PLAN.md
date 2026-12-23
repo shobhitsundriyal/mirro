@@ -311,6 +311,7 @@ Enabled only when `EVAL_HOOKS=1`.
 - [x] Web app: add a Share button and dialog (add members by email with a role, create share links). The API already supports both
 - [ ] S2.5: choose where the nightly Postgres backup is copied, outside Hostinger
 - [ ] S6: with two sync instances, the API's "access changed" and "close board" calls must reach both, and saving must be re-checked, because both would store the same edit
+- [ ] Optional, later: sign-up verification and invite emails (Resend's free plan is the likely pick; needs our own domain). Normal sign-up should keep working without verifying; only claiming an email invite should require it
 - [ ] After grading: set `EVAL_HOOKS=0` in production
 
 ---
