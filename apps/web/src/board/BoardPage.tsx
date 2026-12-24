@@ -688,6 +688,10 @@ function BoardView({ board, user, token }: { board: Board; user: User; token: st
                 const at = canvasRef.current?.viewCentre();
                 if (at) void ai.makeDiagram(at);
               }}
+              onMakeNotes={() => {
+                const at = canvasRef.current?.viewCentre();
+                if (at) void ai.makeNotes(at);
+              }}
             />
           )}
           {panel === 'comments' && (

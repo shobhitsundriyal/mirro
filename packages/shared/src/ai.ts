@@ -4,7 +4,7 @@ import { z } from 'zod';
 import type { BoardObject } from './objects';
 
 /** The kinds that change the board, so that they can be undone. Critique only leaves comments. */
-export const AI_EDIT_KINDS = ['cluster', 'diagram', 'summary'] as const;
+export const AI_EDIT_KINDS = ['cluster', 'diagram', 'summary', 'ideas'] as const;
 export const aiEditKindSchema = z.enum(AI_EDIT_KINDS);
 export const AI_JOB_KINDS = [...AI_EDIT_KINDS, 'critique'] as const;
 export const aiJobKindSchema = z.enum(AI_JOB_KINDS);
@@ -47,12 +47,21 @@ export const isReviewable = (object: Pick<BoardObject, 'type' | 'text'>): boolea
 
 /** The longest description of a diagram. */
 export const MAX_AI_PROMPT_LENGTH = 2000;
-/** A description to draw, and the middle of what its author was looking at, to put it near. */
-export const aiDiagramBodySchema = z.strictObject({
-  text: z.string().trim().min(1).max(MAX_AI_PROMPT_LENGTH),
-  at: z.object({ x: z.number(), y: z.number() }),
-});
+/** The longest text to make notes from, typed or dictated: a few minutes of talking. */
+export const MAX_AI_SPEECH_LENGTH = 4000;
+
+/** What was typed, and the middle of what its author was looking at, to put the result near. */
+const textAtSchema = (maxLength: number) =>
+  z.strictObject({
+    text: z.string().trim().min(1).max(maxLength),
+    at: z.object({ x: z.number(), y: z.number() }),
+  });
+/** A description to draw. */
+export const aiDiagramBodySchema = textAtSchema(MAX_AI_PROMPT_LENGTH);
 export type AiDiagramBody = z.infer<typeof aiDiagramBodySchema>;
+/** Ideas to turn into notes. */
+export const aiIdeasBodySchema = textAtSchema(MAX_AI_SPEECH_LENGTH);
+export type AiIdeasBody = z.infer<typeof aiIdeasBodySchema>;
 
 const requesterSchema = z.object({ id: z.string().min(1), name: z.string() });
 

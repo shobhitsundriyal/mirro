@@ -11,6 +11,19 @@ import type { ConnectionStatus } from './useBoardSession';
 const POLL_MS = 5000;
 const NO_JOBS: AiJob[] = [];
 
+/** Kept here and not in the panel, so that what was typed survives closing it. */
+function usePrompt(jobs: readonly AiJob[]) {
+  const [prompt, setPrompt] = useState<Prompt>({ text: '', sent: null });
+  const settled = settlePrompt(prompt, jobs);
+  if (settled !== prompt) setPrompt(settled);
+  return {
+    text: prompt.text,
+    setText: (text: string) => setPrompt((current) => ({ ...current, text })),
+    markSent: (jobId: string, text: string) =>
+      setPrompt((current) => ({ ...current, sent: { jobId, text } })),
+  };
+}
+
 export function useAiJobs(
   boardId: string,
   enabled: boolean,
@@ -24,10 +37,8 @@ export function useAiJobs(
   const [dismissedId, setDismissedId] = useState<string | null>(null);
   // The critique asked for here whose comments have not been pointed out yet.
   const [unseenId, setUnseenId] = useState<string | null>(null);
-  // Here and not in the panel, so that what was typed survives closing it.
-  const [prompt, setPrompt] = useState<Prompt>({ text: '', sent: null });
-  const settled = settlePrompt(prompt, jobs);
-  if (settled !== prompt) setPrompt(settled);
+  const description = usePrompt(jobs);
+  const speech = usePrompt(jobs);
   // Requests are numbered so that a slow, older response never replaces a newer one.
   const sent = useRef(0);
   const applied = useRef(0);
@@ -98,11 +109,18 @@ export function useAiJobs(
     if (job) setUnseenId(job.id);
   };
 
-  const makeDiagram = async (at: { x: number; y: number }) => {
-    const { text } = prompt;
-    const job = await start(() => api.makeDiagram(boardId, { text: text.trim(), at }));
-    if (job) setPrompt((current) => ({ ...current, sent: { jobId: job.id, text } }));
+  /** Starts a job from a text box, which is emptied once the job succeeds. */
+  const send = async (
+    { text, markSent }: ReturnType<typeof usePrompt>,
+    request: (trimmed: string) => Promise<AiJob>,
+  ) => {
+    const job = await start(() => request(text.trim()));
+    if (job) markSent(job.id, text);
   };
+  const makeDiagram = (at: { x: number; y: number }) =>
+    send(description, (text) => api.makeDiagram(boardId, { text, at }));
+  const makeNotes = (at: { x: number; y: number }) =>
+    send(speech, (text) => api.makeNotes(boardId, { text, at }));
 
   // Only the newest of the user's jobs: an older failure is history once they have tried again.
   const latest = enabled ? jobs.find((job) => job.requestedBy?.id === userId) : undefined;
@@ -123,9 +141,12 @@ export function useAiJobs(
     groupNotes,
     summarise,
     critique,
-    description: prompt.text,
-    setDescription: (text: string) => setPrompt((current) => ({ ...current, text })),
+    description: description.text,
+    setDescription: description.setText,
     makeDiagram,
+    speech: speech.text,
+    setSpeech: speech.setText,
+    makeNotes,
   };
 }
 

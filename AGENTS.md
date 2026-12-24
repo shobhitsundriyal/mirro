@@ -73,7 +73,9 @@ A realtime collaborative whiteboard. The deadline is production by 2026-12-25.
 
 - **S6, AI critique:** Mirro AI reviews the board and leaves comments, for editors. See The AI facilitator below.
 
-Next: what is left of S6 (extras): two sync instances over Redis, and voice to stickies.
+- **S6, voice to stickies:** dictate in the AI panel, correct the text, and the AI splits it into notes, for editors. See The AI facilitator below.
+
+Next: what is left of S6 (extras): two sync instances over Redis.
 
 ## Decisions worth knowing
 
@@ -95,9 +97,11 @@ Next: what is left of S6 (extras): two sync instances over Redis, and voice to s
 - **Every editor can undo an AI edit.** Its record sits in the doc's `aiEdits` map, written in the same transaction, and also stops a job from being applied twice. The newest 20 are kept. Undo (`undoAiEdit`) keeps what people did since: moved notes stay, and a frame whose title was changed stays.
 - **Ctrl+Z covers the requester's own AI edits** through `ai-undo.ts`, and undoes one step per press. An earlier drag of a note that the AI then moved cannot be undone.
 - **To add a kind of job:** a route calling `startJob` in the API, an entry in `apps/worker/src/kinds.ts`, and its prompt and checks in `actions/`. `run-job.ts` does the steps they share.
-- **Text to diagram is the only free-text request.** The model may answer `supported: false`, which is a sound answer (no backup call) and reaches the user as an error saying what does work.
+- **Text to diagram and Say your ideas are the free-text requests.** For a diagram, the model may answer `supported: false`, which is a sound answer (no backup call) and reaches the user as an error saying what does work.
 - **A critique only leaves comments** (`actions/critique.ts`), so the Y.Doc does not change and there is nothing to undo. It reads notes, shapes, text and frames, and the connectors between them. The comments are stored in the same Postgres transaction as the job's success, so a job run twice posts once.
 - **An item with an open AI comment gets no other** until that one is resolved. This relies on the worker running one job at a time. AI comments have no author, so only board owners can delete them; editors and commenters can resolve them.
+- **Dictation is the browser's own speech recognition** (`dictation.ts`), so Mirro never gets the audio, but the browser may send it to its maker, and the panel says so. The text can be corrected before it is sent as an `ideas` job. Where a browser has no recognition, the box is for typing.
+- **Dictated text is rebuilt from all of a run's results**, never appended, and a run the browser ends after a silence is started again. The microphone is let go of when the panel closes.
 - **Diagrams are laid out with dagre**, then each arrow takes the sides that cross the fewest shapes. `elbowPoints` in `packages/shared` is the one rule for an elbow line, used by the canvas and the worker. A line whose ends leave by the same side goes round the outside.
 - **A summary's text height is estimated from its length** (`summary-layout.ts`), since the worker has no fonts. Its action items are ordinary `lime` notes, so a later request on all notes includes them.
 - **Never log note text, model answers or the key.**
@@ -130,6 +134,7 @@ Next: what is left of S6 (extras): two sync instances over Redis, and voice to s
 
 ## Known gaps
 
+- Dictation was tested with a simulated recogniser. Android Chrome may repeat words, and Safari may refuse to go on after a silence without a new press.
 - At phone width a side panel (History, Comments, AI) leaves only a strip of the canvas.
 - When a board is deleted, other people's browsers keep their local copy of it, which the app no longer shows.
 - An offline edit can be lost if the page is killed within milliseconds of it, before the browser has written it down.

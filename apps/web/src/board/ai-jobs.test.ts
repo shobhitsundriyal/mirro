@@ -147,6 +147,15 @@ describe('wording', () => {
     expect(progressText(job({ kind: 'summary' }))).toBe('Waiting for the AI…');
     expect(progressText(job({ kind: 'critique', status: 'running' }))).toBe('Reviewing the board…');
   });
+
+  it.each([
+    [1, 'added 1 note'],
+    [5, 'added 5 notes'],
+  ])('counts the %i notes made from ideas', (notes, said) => {
+    const created = Array.from({ length: notes }, (_, i) => ({ id: `${i}`, text: 'an idea' }));
+    expect(describeEdit({ ...edit('ideas'), created })).toBe(said);
+    expect(progressText(job({ kind: 'ideas', status: 'running' }))).toBe('Writing notes…');
+  });
 });
 
 describe('jobListSchema', () => {

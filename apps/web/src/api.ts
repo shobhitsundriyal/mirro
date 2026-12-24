@@ -13,6 +13,7 @@ import {
   workspaceSchema,
   type AddMemberBody,
   type AiDiagramBody,
+  type AiIdeasBody,
   type AiJob,
   type AiJobsResponse,
   type AuthResponse,
@@ -182,6 +183,9 @@ export const api = {
 
   makeDiagram: (boardId: string, body: AiDiagramBody): Promise<AiJob> =>
     request(aiJobSchema, `/boards/${boardId}/ai/diagram`, { method: 'POST', body }),
+
+  makeNotes: (boardId: string, body: AiIdeasBody): Promise<AiJob> =>
+    request(aiJobSchema, `/boards/${boardId}/ai/ideas`, { method: 'POST', body }),
 
   summarise: (boardId: string, objectIds: string[]): Promise<AiJob> =>
     request(aiJobSchema, `/boards/${boardId}/ai/summary`, { method: 'POST', body: { objectIds } }),

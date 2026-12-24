@@ -155,6 +155,7 @@ describe('the other kinds', () => {
     ['summary', { objectIds: ['one'] }],
     ['critique', { objectIds: ['one'] }],
     ['diagram', { text: 'A logs in', at: { x: 1, y: 2 } }],
+    ['ideas', { text: 'a'.repeat(4000), at: { x: 1, y: 2 } }],
   ])('queues a %s', async (kind, payload) => {
     const { res, add } = await send(kind, payload);
     expect(res.statusCode).toBe(202);
@@ -169,6 +170,10 @@ describe('the other kinds', () => {
     ['diagram', { text: '  ', at: { x: 0, y: 0 } }],
     ['diagram', { text: 'a'.repeat(2001), at: { x: 0, y: 0 } }],
     ['diagram', { text: 'A logs in' }],
+    ['ideas', { text: '  ', at: { x: 0, y: 0 } }],
+    ['ideas', { text: 'a'.repeat(4001), at: { x: 0, y: 0 } }],
+    ['ideas', { text: 'Dark mode' }],
+    ['ideas', { text: 'Dark mode', at: { x: 0, y: 0 }, extra: true }],
   ])('400 for a bad %s request', async (kind, payload) => {
     const { res, add } = await send(kind, payload);
     expect(res.statusCode).toBe(400);

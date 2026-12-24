@@ -225,7 +225,7 @@ All shapes are our own React components on top of Konva primitives. The object `
 ## 8. AI facilitator (M6)
 
 The flow is the same for all features:
-1. The client calls `POST /api/boards/:id/ai/{cluster|diagram|summary|critique}`. The server creates an `ai_jobs` row and a BullMQ job.
+1. The client calls `POST /api/boards/:id/ai/{cluster|diagram|summary|critique|ideas}`. The server creates an `ai_jobs` row and a BullMQ job.
 2. The worker writes progress to the `ai_jobs` row, and sync passes it to the board's editors as a stateless message. A progress chip shows on the canvas.
 3. The worker calls the LLM with **structured output (JSON schema)** and validates the result with Zod `safeParse`. An invalid or failed result is tried once more on the backup model, then the job is marked failed with a clear error. Limits: 100 notes per request, 10 requests per person a day, one at a time. The provider's own limits make a job wait, not fail.
 4. We compute the layout ourselves, not the LLM. Clustering uses a grid of frames, and diagrams use **dagre** for layered layout. Coordinates are reliable this way.
@@ -256,7 +256,7 @@ The flow is the same for all features:
 | G1 Templates (built) | Retro (Went well / To improve / Actions frames), User journey (5 stages × 4 lanes, a note per cell), Brainstorm (Question, Ideas and Best ideas frames), each with prompt notes. Applied as one CRDT transaction and one undo step, in clear space. Picked from the header or on an empty board |
 | Bonus: Redis 2 instances | `@hocuspocus/extension-redis`. docker-compose runs 2 sync instances behind nginx with round-robin. Demo: two browsers on different instances seeing each other live |
 | Bonus: AI critique (built) | See section 8. It leaves comments |
-| Bonus: Voice → stickies | The browser `MediaRecorder` sends audio to the API, which transcribes it (Web Speech API in the browser as a free fallback). The LLM splits the text into ideas, which become stickies |
+| Bonus: Voice → stickies (built) | The browser's Web Speech API turns speech into text, which can be corrected or typed instead. The LLM splits it into up to 20 ideas, which become stickies in one undoable AI edit. Recording audio and transcribing it on the server was left out |
 
 ---
 

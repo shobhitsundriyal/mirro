@@ -34,7 +34,13 @@ const timestamptz = (name: string) => timestamp(name, { withTimezone: true });
 const createdAt = () => timestamptz('created_at').notNull().defaultNow();
 
 export const boardRole = pgEnum('board_role', ROLES);
-export const aiJobKind = pgEnum('ai_job_kind', ['cluster', 'diagram', 'summary', 'critique']);
+export const aiJobKind = pgEnum('ai_job_kind', [
+  'cluster',
+  'diagram',
+  'summary',
+  'critique',
+  'ideas',
+]);
 export const aiJobStatus = pgEnum('ai_job_status', ['queued', 'running', 'succeeded', 'failed']);
 
 export const users = pgTable(

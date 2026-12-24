@@ -1,6 +1,7 @@
 // What is particular to each kind of job: what it reads, what it asks, and what it then makes.
 import {
   aiDiagramBodySchema,
+  aiIdeasBodySchema,
   aiNotesBodySchema,
   isReviewable,
   type AiEditRequest,
@@ -11,9 +12,11 @@ import {
 import { buildClusterRequest, checkCluster } from './actions/cluster';
 import { buildCritiqueRequest, checkCritique } from './actions/critique';
 import { buildDiagramRequest, checkDiagram } from './actions/diagram';
+import { buildIdeasRequest, checkIdeas } from './actions/ideas';
 import { buildSummaryRequest, checkSummary } from './actions/summary';
 import type { Checked } from './ask';
 import { layoutDiagram } from './diagram-layout';
+import { layoutIdeas } from './ideas-layout';
 import { layoutGroups } from './layout';
 import type { LLMRequest } from './llm';
 import { layoutSummary } from './summary-layout';
@@ -182,4 +185,25 @@ const critique: Kind = {
   },
 };
 
-export const KINDS: Record<AiJobKind, Kind> = { cluster, diagram, summary, critique };
+const ideas: Kind = {
+  failures: {
+    bad_output: 'The AI could not make notes from this. Nothing was changed. Please try again.',
+    too_large: 'This text is too long. Shorten it.',
+  },
+  async run({ input, ask }) {
+    const parsed = aiIdeasBodySchema.safeParse(input);
+    if (!parsed.success) throw new Error('The job input is not valid');
+    const { text, at } = parsed.data;
+    const answer = await ask(buildIdeasRequest(text), checkIdeas);
+    // A sound answer, so the backup model is not asked.
+    if (answer.length === 0) throw new JobFailure('The AI found no ideas in this text.');
+
+    return (board) => ({
+      kind: 'ideas',
+      ...layoutIdeas(answer, at, board),
+      result: { notes: answer.length },
+    });
+  },
+};
+
+export const KINDS: Record<AiJobKind, Kind> = { cluster, diagram, summary, critique, ideas };

@@ -1,9 +1,10 @@
-// Group notes with the AI, another person undoing it, and a critique. Locally the model is stack/fake-groq.ts.
+// Group notes with the AI, another person undoing it, a critique, and notes from dictation.
+// Locally the model is stack/fake-groq.ts.
 import { createObject, note, objects } from '../helpers/api';
 import { drawn, expectDrawn, texts, tool } from '../helpers/canvas';
 import { expect, test } from '../helpers/fixtures';
 import { PORTS, settings } from '../settings';
-import { REMARK, THEMES } from '../stack/groq-contract';
+import { IDEAS, REMARK, THEMES } from '../stack/groq-contract';
 
 const NOTES = ['faster search', 'dark mode', 'export to PDF', 'fix sign-in'];
 
@@ -78,6 +79,75 @@ test('an editor asks for a critique and everyone sees the comment', async ({ boa
     ).toBeVisible();
   }
   expect(await objects(board)).toEqual(before);
+});
+
+/** Stands in for the browser's speech recognition: it hears one sentence as soon as it starts. */
+function fakeSpeech() {
+  class FakeRecognition {
+    onresult: ((event: unknown) => void) | null = null;
+    onend: (() => void) | null = null;
+
+    start() {
+      const hear = (transcript: string, isFinal: boolean) =>
+        this.onresult?.({ results: [Object.assign([{ transcript }], { isFinal })] });
+      setTimeout(() => hear('dark mode and', false), 50);
+      setTimeout(() => hear('dark mode and faster sign-in', true), 100);
+    }
+    stop() {
+      setTimeout(() => this.onend?.(), 50);
+    }
+    abort() {
+      this.stop();
+    }
+  }
+  Object.assign(window, {
+    SpeechRecognition: FakeRecognition,
+    webkitSpeechRecognition: FakeRecognition,
+  });
+}
+
+test('an editor dictates, corrects the text and gets notes', async ({ board, open }) => {
+  test.skip(settings.remote, 'uses the fake model and a fake microphone');
+  const { page: asker } = await open('editor', {
+    before: async (context) => {
+      await context.addInitScript(fakeSpeech);
+    },
+  });
+  const watcher = (await open('owner')).page;
+
+  await asker.getByRole('button', { name: 'AI', exact: true }).click();
+  const box = asker.getByRole('textbox', { name: 'Say your ideas' });
+  await asker.getByRole('button', { name: 'Start dictation' }).click();
+  await expect(box).toHaveValue('dark mode and faster sign-in');
+  await expect(box).not.toBeEditable();
+  await expect(asker.getByRole('button', { name: 'Make notes' })).toBeDisabled();
+
+  const stop = asker.getByRole('button', { name: 'Stop dictation' });
+  await stop.click();
+  await expect(asker.getByRole('button', { name: 'Start dictation' })).toBeFocused();
+  await box.fill('dark mode and faster sign-in, ask Asha about pricing');
+  await asker.getByRole('button', { name: 'Make notes' }).click();
+
+  await expect.poll(async () => (await objects(board)).length, { timeout: 30_000 }).toBe(3);
+  const made = await objects(board);
+  expect(made.map((object) => object.text).sort()).toEqual([...IDEAS].sort());
+  await expectDrawn(watcher, made);
+  await expect(box).toHaveValue('');
+});
+
+test('without speech recognition the ideas are typed', async ({ open }) => {
+  const { page } = await open('editor', {
+    before: async (context) => {
+      await context.addInitScript(() => {
+        Reflect.deleteProperty(window, 'SpeechRecognition');
+        Reflect.deleteProperty(window, 'webkitSpeechRecognition');
+      });
+    },
+  });
+  await page.getByRole('button', { name: 'AI', exact: true }).click();
+  await expect(page.getByText('Type or paste your ideas instead.')).toBeVisible();
+  await expect(page.getByRole('textbox', { name: 'Say your ideas' })).toBeEditable();
+  await expect(page.getByRole('button', { name: 'Start dictation' })).toHaveCount(0);
 });
 
 test('a viewer has no AI button', async ({ board, open }) => {

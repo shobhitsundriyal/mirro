@@ -13,7 +13,8 @@ import type { Summary } from './actions/summary';
 const PADDING = 40;
 const WIDTH = 640;
 const GAP = 20;
-const NOTE = { w: 200, h: 160 };
+/** The size of the notes the AI writes. */
+export const NOTE = { w: 200, h: 160 };
 const PER_ROW = 3;
 /** Between the chosen notes and the frame. */
 const BESIDE_GAP = 80;

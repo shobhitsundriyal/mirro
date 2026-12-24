@@ -1,12 +1,26 @@
 // The AI panel beside the canvas: asking for a change, and the changes the AI made lately.
-import { MAX_AI_JOBS_PER_DAY, MAX_AI_PROMPT_LENGTH, type BoardObject } from '@mirro/shared';
-import { useEffect, useId, useState, type CSSProperties, type ReactNode } from 'react';
+import {
+  MAX_AI_JOBS_PER_DAY,
+  MAX_AI_PROMPT_LENGTH,
+  MAX_AI_SPEECH_LENGTH,
+  type BoardObject,
+} from '@mirro/shared';
+import {
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type ReactNode,
+} from 'react';
 
 import { ui } from '../ui';
 import { describeEdit, itemsToUse, notesToUse } from './ai-jobs';
 import { fullDate, timeAgo } from './time';
 import type { AiEditEntry } from './useAiEdits';
 import type { AiJobs } from './useAiJobs';
+import { useDictation } from './useDictation';
 
 export function AiPanel({
   objects,
@@ -16,6 +30,7 @@ export function AiPanel({
   edits,
   onUndo,
   onMakeDiagram,
+  onMakeNotes,
 }: {
   objects: BoardObject[];
   selection: string[];
@@ -24,6 +39,7 @@ export function AiPanel({
   edits: AiEditEntry[];
   onUndo: (jobId: string) => void;
   onMakeDiagram: () => void;
+  onMakeNotes: () => void;
 }) {
   const titleId = useId();
   const recentId = useId();
@@ -47,6 +63,17 @@ export function AiPanel({
       ? 'Wait for your current request to finish.'
       : null;
   const describable = !unavailable && ai.description.trim() !== '';
+
+  const speechId = useId();
+  const speechBox = useRef<HTMLTextAreaElement>(null);
+  const dictation = useDictation();
+  const dictating = dictation.state !== 'idle';
+  const notable = !unavailable && !dictating && ai.speech.trim() !== '';
+  // The newest words stay in view: the box cannot be scrolled by typing while it listens.
+  useLayoutEffect(() => {
+    const box = speechBox.current;
+    if (dictating && box) box.scrollTop = box.scrollHeight;
+  }, [dictating, ai.speech]);
 
   // Keeps "5 min ago" true while the panel stays open.
   useEffect(() => {
@@ -99,6 +126,58 @@ export function AiPanel({
         </ActionButton>
       </div>
       <div style={actionStyle}>
+        <label htmlFor={speechId} style={lineStyle}>
+          Say your ideas
+        </label>
+        <textarea
+          ref={speechBox}
+          id={speechId}
+          className="input"
+          rows={4}
+          maxLength={MAX_AI_SPEECH_LENGTH}
+          placeholder="We should add dark mode. Sign-in is too slow. Ask Asha about pricing."
+          readOnly={dictating}
+          value={ai.speech}
+          onChange={(event) => ai.setSpeech(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key !== 'Enter' || !(event.metaKey || event.ctrlKey)) return;
+            event.preventDefault();
+            if (notable) onMakeNotes();
+          }}
+          style={{ width: '100%', resize: 'vertical', fontSize: 14 }}
+        />
+        <div style={{ display: 'flex', gap: 8 }}>
+          {dictation.supported && (
+            // One button for both, so that focus stays on it. Not while a request runs: its success
+            // empties the box, and dictation would bring the old text back.
+            <ActionButton
+              disabled={!dictating && unavailable}
+              onClick={() =>
+                dictating ? dictation.stop() : dictation.start(ai.speech, ai.setSpeech)
+              }
+            >
+              {dictating ? 'Stop dictation' : 'Start dictation'}
+            </ActionButton>
+          )}
+          <ActionButton disabled={!notable} onClick={onMakeNotes}>
+            Make notes
+          </ActionButton>
+        </div>
+        <span role="status" style={lineStyle}>
+          {dictating && 'Listening…'}
+        </span>
+        {dictation.message && (
+          <span role="alert" style={{ ...ui.error, fontSize: 13 }}>
+            {dictation.message}
+          </span>
+        )}
+        <span style={{ color: 'var(--muted)', fontSize: 12 }}>
+          {dictation.supported
+            ? 'Your browser turns speech into text, and may send the audio to its maker to do that.'
+            : 'This browser cannot turn speech into text. Type or paste your ideas instead.'}
+        </span>
+      </div>
+      <div style={actionStyle}>
         <label htmlFor={descriptionId} style={lineStyle}>
           Describe a diagram
         </label>
@@ -122,7 +201,8 @@ export function AiPanel({
         </ActionButton>
       </div>
       <p style={{ ...ui.muted, fontSize: 12 }}>
-        Text on the items used, and what you type here, are sent to Groq, an outside AI service.
+        Text on the items used, and what you type or dictate here, are sent to Groq, an outside AI
+        service.
         {ai.usedToday !== null && (
           <>
             <br />

@@ -30,19 +30,20 @@ const DOING: Record<AiJobKind, string> = {
   diagram: 'Drawing the diagram…',
   summary: 'Summarising notes…',
   critique: 'Reviewing the board…',
+  ideas: 'Writing notes…',
 };
 
 export const progressText = ({ kind, status }: Pick<AiJob, 'kind' | 'status'>): string =>
   status === 'queued' ? 'Waiting for the AI…' : DOING[kind];
 
-/** The description of a diagram as typed, and the job it was last sent with. */
+/** A text box of the panel: what is in it, and the job it was last sent with. */
 export interface Prompt {
   text: string;
   sent: { jobId: string; text: string } | null;
 }
 
 /**
- * Empties the description once its diagram is drawn, unless it has been changed since. A failure
+ * Empties the box once its job has made something, unless it has been changed since. A failure
  * keeps it, to be tried again. Returns the same value while there is nothing to do.
  */
 export function settlePrompt(prompt: Prompt, jobs: readonly AiJob[]): Prompt {
@@ -165,5 +166,6 @@ export function describeEdit({ kind, created, moved }: AiEdit): string {
   if (kind === 'cluster') {
     return `grouped ${count(moved.length, 'note')} into ${count(created.length, 'group')}`;
   }
+  if (kind === 'ideas') return `added ${count(created.length, 'note')}`;
   return kind === 'diagram' ? 'added a diagram' : 'added a summary';
 }

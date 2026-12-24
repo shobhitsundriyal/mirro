@@ -301,6 +301,65 @@ describe('diagrams and summaries', () => {
   });
 });
 
+describe('notes from ideas', () => {
+  const said = { text: 'um, dark mode, and faster search', at: { x: 0, y: 900 } };
+  const IDEAS = ['Add dark mode', 'Make search faster'];
+
+  it('lands lime notes live, and another editor can undo them exactly', async () => {
+    const { boardId, owner, editor } = await boardWithNotes();
+    const before = byId(await stack.objects(boardId, owner.token));
+    const other = await stack.connect(boardId, owner.token);
+    let asked = '';
+    respond = async (request) => {
+      asked = request.user;
+      return { ideas: IDEAS };
+    };
+
+    const row = await finished(boardId, editor, 'ideas', said);
+    expect(row).toMatchObject({ status: 'succeeded', result: { notes: 2 }, error: null });
+    expect(asked).toBe(said.text);
+
+    const added = () =>
+      listObjects(other.doc).filter((object) => !before.some((old) => old.id === object.id));
+    await waitFor(() => added().length === IDEAS.length, 'the notes');
+    expect(added().map((object) => object.text)).toEqual(expect.arrayContaining(IDEAS));
+    for (const object of added()) {
+      expect(object).toMatchObject({ type: 'sticky', variant: 'lime', parentId: null });
+    }
+
+    expect(undoAiEdit(other.doc, row.id, 'test')).toBe(true);
+    await other.acked();
+    expect(byId(await stack.objects(boardId, editor.token))).toEqual(before);
+    other.destroy();
+  });
+
+  it('says so when there are no ideas, without asking again', async () => {
+    const { boardId, editor } = await boardWithNotes();
+    const before = await stack.objects(boardId, editor.token);
+    let calls = 0;
+    respond = async () => {
+      calls++;
+      return { ideas: [] };
+    };
+    expect(await finished(boardId, editor, 'ideas', said)).toMatchObject({
+      status: 'failed',
+      error: 'The AI found no ideas in this text.',
+    });
+    expect(calls).toBe(1);
+    expect(await stack.objects(boardId, editor.token)).toEqual(before);
+  });
+
+  it('is for editors only', async () => {
+    const { boardId, commenter, viewer } = await boardWithNotes();
+    const queued = stack.enqueued.length;
+    for (const { token } of [viewer, commenter]) {
+      const path = `/boards/${boardId}/ai/ideas`;
+      expect((await stack.request('POST', path, { token, body: said })).status).toBe(403);
+    }
+    expect(stack.enqueued).toHaveLength(queued);
+  });
+});
+
 const itemsSchema = z.object({ items: z.array(z.object({ id: z.string(), text: z.string() })) });
 
 /** Comments on the items with these texts. */

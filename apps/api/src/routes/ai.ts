@@ -4,6 +4,7 @@ import {
   AI_JOB_KINDS,
   AI_JOB_MAX_AGE_MS,
   aiDiagramBodySchema,
+  aiIdeasBodySchema,
   aiJobKindSchema,
   aiJobSchema,
   aiJobsResponseSchema,
@@ -130,7 +131,7 @@ export const aiRoutes: FastifyPluginAsyncZod<RouteContext & { aiQueue: AiQueue }
     preHandler: auth.requireBoardRole('editor'),
     schema: { params: idParamsSchema, body, response: { 202: aiJobSchema } },
   });
-  const { cluster, diagram, summary, critique } = aiJobKindSchema.enum;
+  const { cluster, diagram, summary, critique, ideas } = aiJobKindSchema.enum;
 
   app.post('/boards/:id/ai/cluster', jobRoute(aiNotesBodySchema), async (request, reply) => {
     const objectIds = uniqueIds(request.body.objectIds);
@@ -154,6 +155,11 @@ export const aiRoutes: FastifyPluginAsyncZod<RouteContext & { aiQueue: AiQueue }
   app.post('/boards/:id/ai/diagram', jobRoute(aiDiagramBodySchema), async (request, reply) => {
     const { params, userId, body, log } = request;
     return reply.code(202).send(await startJob(diagram, params.id, userId, body, log));
+  });
+
+  app.post('/boards/:id/ai/ideas', jobRoute(aiIdeasBodySchema), async (request, reply) => {
+    const { params, userId, body, log } = request;
+    return reply.code(202).send(await startJob(ideas, params.id, userId, body, log));
   });
 
   app.get(
