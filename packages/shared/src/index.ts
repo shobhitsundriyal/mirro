@@ -4,6 +4,7 @@ export const APP_NAME = 'Mirro';
 export * from './roles';
 export * from './objects';
 export * from './board';
+export * from './place';
 export * from './elbow';
 export * from './ai';
 export * from './ai-edits';

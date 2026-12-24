@@ -29,6 +29,7 @@ import { ExportMenu, ExportNotice, useBoardExport } from './ExportMenu';
 import { centreOf } from './geometry';
 import { HistoryPanel, PreviewBanner, RestoreNotice } from './HistoryPanel';
 import {
+  addTemplate,
   arrangeObjects,
   duplicateObjects,
   frameAt,
@@ -46,6 +47,8 @@ import { DEFAULT_PEN_COLOR, PEN_COLORS, SHAPE_FILLS } from './palette';
 import { pinsOf, type Pin } from './pins';
 import { usePeers, type Peer } from './presence';
 import { ShareDialog } from './ShareDialog';
+import { TemplateCard, TemplateMenu } from './TemplateMenu';
+import type { Template } from './templates';
 import { useAiEdits, type AiEditEntry } from './useAiEdits';
 import { useAiJobs } from './useAiJobs';
 import { useBoardSession, type ConnectionStatus } from './useBoardSession';
@@ -193,7 +196,12 @@ function NoAccess({ message }: { message: string }) {
 }
 
 function BoardView({ board, user, token }: { board: Board; user: User; token: string }) {
-  const { session, objects, status, role } = useBoardSession(board.id, token, user, board.role);
+  const { session, objects, status, role, loaded } = useBoardSession(
+    board.id,
+    token,
+    user,
+    board.role,
+  );
   // Removed from the board, or it is gone: nothing of it is shown or can be done.
   const denied = status === 'denied';
   const editable = canEdit(role);
@@ -306,6 +314,17 @@ function BoardView({ board, user, token }: { board: Board; user: User; token: st
     history.back();
     // Nothing is selected: the properties panel would cover what is being shown.
     setSelection([]);
+    setFocus((last) => ({ ids, key: (last?.key ?? 0) + 1 }));
+  };
+
+  const pickTemplate = (template: Template) => {
+    if (!session) return;
+    setTool('select');
+    setSelection([]);
+    setEditingId(null);
+    const centre = canvasRef.current?.viewCentre() ?? { x: 0, y: 0 };
+    let ids: string[] = [];
+    step(() => (ids = addTemplate(session.doc, template, centre, user.id)));
     setFocus((last) => ({ ids, key: (last?.key ?? 0) + 1 }));
   };
 
@@ -485,6 +504,7 @@ function BoardView({ board, user, token }: { board: Board; user: User; token: st
             AI
           </button>
         )}
+        {editable && !denied && !preview && session && <TemplateMenu onPick={pickTemplate} />}
         {!denied && (
           <button
             type="button"
@@ -587,6 +607,16 @@ function BoardView({ board, user, token }: { board: Board; user: User; token: st
                       onDelete={deleteSelection}
                     />
                   )}
+                  {editable &&
+                    !preview &&
+                    session &&
+                    loaded &&
+                    objects.length === 0 &&
+                    tool === 'select' && (
+                      <div style={emptyStyle}>
+                        <TemplateCard onPick={pickTemplate} />
+                      </div>
+                    )}
                 </div>
                 <div style={barsStyle}>
                   {editable && !preview && tool === 'draw' && (
@@ -1029,6 +1059,16 @@ const overlayStyle: CSSProperties = {
   display: 'flex',
   flexDirection: 'column',
   pointerEvents: 'none',
+};
+
+// Where an empty board offers templates: clear of the zoom buttons at the top of a narrow screen.
+const emptyStyle: CSSProperties = {
+  position: 'absolute',
+  inset: '60px 12px 0',
+  display: 'flex',
+  flexDirection: 'column',
+  alignItems: 'center',
+  justifyContent: 'center',
 };
 
 // Over the top of the canvas, below the zoom buttons, which a wide message would cover. Lets clicks

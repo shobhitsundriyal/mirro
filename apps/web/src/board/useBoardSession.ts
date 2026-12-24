@@ -56,6 +56,8 @@ export interface UseBoardSession {
   objects: BoardObject[];
   status: ConnectionStatus;
   role: Role;
+  /** The server's copy has arrived, so an empty `objects` means an empty board. */
+  loaded: boolean;
 }
 
 /** A reset sooner than this after the last one is a repeat, and waits longer. */
@@ -75,6 +77,7 @@ export function useBoardSession(
   const [role, setRole] = useState<Role>(initialRole);
   const [status, setStatus] = useState<ConnectionStatus>('connecting');
   const [objects, setObjects] = useState<BoardObject[]>([]);
+  const [loaded, setLoaded] = useState(false);
   const [session, setSession] = useState<BoardSession | null>(null);
   const [generation, setGeneration] = useState(0);
   const resetLocal = useRef(false);
@@ -92,6 +95,7 @@ export function useBoardSession(
       if (disposed) return;
 
       setStatus('connecting');
+      setLoaded(false);
       const doc = new Y.Doc();
       const objectsMap = getObjectsMap(doc);
       const awareness = new Awareness(doc);
@@ -111,9 +115,12 @@ export function useBoardSession(
       const aiUndo = new AiUndo(doc, undoManager, user.id);
 
       let frame = 0;
+      let synced = false;
       const refresh = () => {
         frame = 0;
         setObjects(store.snapshot());
+        // Set together, so that the board is never taken for empty before its objects are out.
+        if (synced) setLoaded(true);
       };
       const schedule = () => {
         if (!frame) frame = requestAnimationFrame(refresh);
@@ -132,7 +139,11 @@ export function useBoardSession(
         token,
         document: doc,
         awareness,
-        onSynced: () => aiUndo.start(),
+        onSynced: () => {
+          aiUndo.start();
+          synced = true;
+          schedule();
+        },
         onStatus: ({ status: connection }) => {
           if (disposed) return;
           setStatus((current) => {
@@ -245,5 +256,5 @@ export function useBoardSession(
     // `generation` is in the list so a role change reopens the board from scratch.
   }, [boardId, token, user, generation]);
 
-  return { session, objects, status, role };
+  return { session, objects, status, role, loaded };
 }

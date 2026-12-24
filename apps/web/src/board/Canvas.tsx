@@ -1050,13 +1050,14 @@ export function Canvas(props: CanvasProps) {
   useEffect(() => {
     const container = containerRef.current;
     if (!focus || focused.current === focus.key || !container || size.width === 0) return;
-    focused.current = focus.key;
     const ids = new Set(focus.ids);
     const content = contentBounds(
       objects.filter((object) => ids.has(object.id)),
       connectorShapes,
     );
+    // Not marked as done: new objects arrive a frame after the request to show them.
     if (!content) return;
+    focused.current = focus.key;
     // Measured now, as in bringIntoView. Never closer than 100%.
     const seen = {
       width: container.clientWidth,

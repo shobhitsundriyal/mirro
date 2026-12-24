@@ -253,7 +253,7 @@ The flow is the same for all features:
 | G1 Export PNG (built) | The canvas's own components on a second, hidden stage, for the board bounds at 2×, or smaller when the browser's canvas limit requires it |
 | G1 Export SVG (built) | Our own serializer from the object model to SVG, sharing the shape outlines with the canvas |
 | G1 Export PDF (built) | One page holding the picture as a JPEG, written by a small writer of our own instead of jsPDF: nothing to load, and it works offline |
-| G1 Templates | Retro (Went well / To improve / Actions frames), User journey (stages × lanes), Brainstorm. Applied as one CRDT transaction |
+| G1 Templates (built) | Retro (Went well / To improve / Actions frames), User journey (5 stages × 4 lanes, a note per cell), Brainstorm (Question, Ideas and Best ideas frames), each with prompt notes. Applied as one CRDT transaction and one undo step, in clear space. Picked from the header or on an empty board |
 | Bonus: Redis 2 instances | `@hocuspocus/extension-redis`. docker-compose runs 2 sync instances behind nginx with round-robin. Demo: two browsers on different instances seeing each other live |
 | Bonus: AI critique | See section 8. It leaves comments |
 | Bonus: Voice → stickies | The browser `MediaRecorder` sends audio to the API, which transcribes it (Web Speech API in the browser as a free fallback). The LLM splits the text into ideas, which become stickies |

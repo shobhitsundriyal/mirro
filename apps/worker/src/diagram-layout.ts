@@ -6,10 +6,12 @@ import {
   type Anchor,
   type BoardObject,
   type CreateObjectInput,
+  boxesOf,
+  clearLeft,
+  type Bounds,
 } from '@mirro/shared';
 
 import type { Diagram, NodeKind } from './actions/diagram';
-import { boxesOf, clearLeft, type Box } from './place';
 
 const PADDING = 40;
 /** Room for two edge labels side by side under a decision, and for one between two ranks. */
@@ -43,7 +45,7 @@ interface Placed {
   h: number;
 }
 
-const box = (x: number, y: number, w: number, h: number): Box => ({
+const box = (x: number, y: number, w: number, h: number): Bounds => ({
   left: x,
   top: y,
   right: x + w,
@@ -66,9 +68,9 @@ function anchorPoint({ x, y, w, h }: Placed, anchor: Anchor) {
 }
 
 /** The segments of an elbow connector between these anchors. */
-function segments(from: Placed, to: Placed, [start, end]: [Anchor, Anchor]): Box[] {
+function segments(from: Placed, to: Placed, [start, end]: [Anchor, Anchor]): Bounds[] {
   const points = elbowPoints(anchorPoint(from, start), start, anchorPoint(to, end), end);
-  const lines: Box[] = [];
+  const lines: Bounds[] = [];
   for (let i = 2; i < points.length; i += 2) {
     const [x1, y1, x2, y2] = points.slice(i - 2, i + 2) as [number, number, number, number];
     lines.push(box(Math.min(x1, x2), Math.min(y1, y2), Math.abs(x1 - x2), Math.abs(y1 - y2)));
@@ -77,7 +79,7 @@ function segments(from: Placed, to: Placed, [start, end]: [Anchor, Anchor]): Box
 }
 
 /** Above zero if the line enters the box, which is first grown (or shrunk) by `by`. */
-const enters = (line: Box, target: Box, by: number) =>
+const enters = (line: Bounds, target: Bounds, by: number) =>
   line.left < target.right + by &&
   line.right > target.left - by &&
   line.top < target.bottom + by &&

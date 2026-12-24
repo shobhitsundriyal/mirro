@@ -1,6 +1,7 @@
 // Every edit the user makes goes through here, under one origin, so Y.UndoManager can
 // undo the user's own changes and nobody else's.
 import {
+  clearLeft,
   createObject,
   deleteObject,
   getObjectsMap,
@@ -21,6 +22,8 @@ import {
 import type * as Y from 'yjs';
 
 import { boxOf, centreOf, containsPoint, type Box, type Point } from './geometry';
+import { templateSize, type Template } from './templates';
+import { createPathCache, paintedBounds } from './viewport';
 
 export const LOCAL_ORIGIN = 'local-edit';
 
@@ -131,6 +134,54 @@ export function createShape(
     },
     createdBy,
   );
+}
+
+/** A frame's title is drawn this far above it. */
+const TITLE_HEIGHT = 24;
+
+/** What the board paints, connector lines included. */
+function takenBounds(objects: readonly BoardObject[]) {
+  const boxes = new Map(objects.filter((o) => o.type !== 'connector').map((o) => [o.id, boxOf(o)]));
+  const paths = createPathCache()(objects, (id) => boxes.get(id));
+  return objects.flatMap((object) => {
+    const box = paintedBounds(object, paths.get(object.id));
+    if (!box) return [];
+    return [{ left: box.x, top: box.y, right: box.x + box.w, bottom: box.y + box.h }];
+  });
+}
+
+/**
+ * Adds a template as one change, centred on `centre`, or right of everything if that place is
+ * taken. Returns the ids of its frames.
+ */
+export function addTemplate(
+  doc: Y.Doc,
+  template: Template,
+  centre: Point,
+  createdBy: string,
+): string[] {
+  const size = templateSize(template);
+  const top = Math.round(centre.y - size.h / 2);
+  const left = clearLeft(
+    { left: Math.round(centre.x - size.w / 2), top: top - TITLE_HEIGHT },
+    { w: size.w, h: size.h + TITLE_HEIGHT },
+    takenBounds(listObjects(doc)),
+  );
+  const meta = { createdBy, origin: LOCAL_ORIGIN };
+  const frames: string[] = [];
+
+  doc.transact(() => {
+    for (const { title, x, y, w, h, items } of template.frames) {
+      const frame = { x: left + x, y: top + y };
+      const parentId = createObject(doc, { type: 'frame', ...frame, w, h, text: title }, meta);
+      frames.push(parentId);
+      for (const item of items) {
+        createObject(doc, { ...item, x: frame.x + item.x, y: frame.y + item.y, parentId }, meta);
+      }
+    }
+  }, LOCAL_ORIGIN);
+
+  return frames;
 }
 
 export function createStroke(

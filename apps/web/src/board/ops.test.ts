@@ -1,8 +1,9 @@
-import { listObjects } from '@mirro/shared';
+import { boundsOf, listObjects, type BoardObject } from '@mirro/shared';
 import { describe, expect, it } from 'vitest';
 import * as Y from 'yjs';
 
-import { createShape, LOCAL_ORIGIN, setFill } from './ops';
+import { addTemplate, createConnector, createShape, LOCAL_ORIGIN, setFill } from './ops';
+import { TEMPLATES, templateSize } from './templates';
 
 function board() {
   const doc = new Y.Doc();
@@ -83,5 +84,84 @@ describe('setFill', () => {
 
     undoManager.undo();
     expect(listObjects(doc)).toEqual(earlier);
+  });
+});
+
+const boundsIn = (objects: BoardObject[]) => objects.map((object) => boundsOf(object)!);
+
+const meet = (a: ReturnType<typeof boundsIn>[number], b: ReturnType<typeof boundsIn>[number]) =>
+  a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+
+describe.each(TEMPLATES)('addTemplate with $name', (template) => {
+  const count = template.frames.reduce((sum, frame) => sum + 1 + frame.items.length, 0);
+  const { w, h } = templateSize(template);
+
+  it('adds every object, stuck inside its frame, centred on an empty board', () => {
+    const { doc } = board();
+    const frames = addTemplate(doc, template, { x: 100, y: 50 }, 'u1');
+
+    const objects = listObjects(doc);
+    expect(objects).toHaveLength(count);
+    const byId = new Map(objects.map((object) => [object.id, object]));
+    expect(objects.filter((o) => o.type === 'frame').map((o) => o.id)).toEqual(
+      expect.arrayContaining(frames),
+    );
+    for (const object of objects) {
+      if (object.type === 'frame') continue;
+      expect(frames).toContain(object.parentId);
+      const frame = byId.get(object.parentId!)!;
+      expect(object.x).toBeGreaterThanOrEqual(frame.x);
+      expect(object.y).toBeGreaterThanOrEqual(frame.y);
+      expect(object.x + object.w).toBeLessThanOrEqual(frame.x + frame.w);
+      expect(object.y + object.h).toBeLessThanOrEqual(frame.y + frame.h);
+    }
+    expect(Math.min(...objects.map((o) => o.x))).toBe(Math.round(100 - w / 2));
+    expect(Math.min(...objects.map((o) => o.y))).toBe(Math.round(50 - h / 2));
+  });
+
+  it('is one update, undone in one step, leaving earlier work alone', () => {
+    const { doc, undoManager } = board();
+    const note = createShape(doc, 'sticky', { x: 0, y: 0 }, 'u1');
+    undoManager.stopCapturing();
+    setFill(doc, [createShape(doc, 'rect', { x: 500, y: 0 }, 'u1')], '#ff0000');
+    undoManager.stopCapturing();
+    const earlier = listObjects(doc);
+    let updates = 0;
+    doc.on('update', () => updates++);
+
+    addTemplate(doc, template, { x: 0, y: 0 }, 'u1');
+    expect(updates).toBe(1);
+
+    undoManager.undo();
+    expect(listObjects(doc)).toEqual(earlier);
+    expect(earlier.map((object) => object.id)).toContain(note);
+  });
+
+  it('goes beside what is already at the point', () => {
+    const { doc } = board();
+    createShape(doc, 'sticky', { x: 0, y: 0 }, 'u1');
+    const old = listObjects(doc);
+    addTemplate(doc, template, { x: 0, y: 0 }, 'u1');
+
+    const added = listObjects(doc).filter((object) => object.id !== old[0]!.id);
+    for (const box of boundsIn(added)) expect(meet(box, boundsIn(old)[0]!)).toBe(false);
+  });
+
+  it('avoids a line that only passes through the place', () => {
+    const { doc } = board();
+    const from = createShape(doc, 'rect', { x: -5000, y: 0 }, 'u1');
+    const to = createShape(doc, 'rect', { x: 5000, y: 0 }, 'u1');
+    createConnector(
+      doc,
+      { objectId: from, anchor: 'right' },
+      { objectId: to, anchor: 'left' },
+      { x: 0, y: 0 },
+      'u1',
+    );
+    const frames = addTemplate(doc, template, { x: 0, y: 0 }, 'u1');
+
+    const made = listObjects(doc).filter((object) => frames.includes(object.id));
+    // Right of the far shape.
+    for (const frame of made) expect(frame.x).toBeGreaterThan(5000);
   });
 });

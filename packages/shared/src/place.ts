@@ -1,12 +1,13 @@
 // Where new things can go without covering what is already on the board.
-import { boundsOf, type BoardObject } from '@mirro/shared';
+import { boundsOf } from './board';
+import type { BoardObject } from './objects';
 
 const CLEAR_MARGIN = 40;
 const ASIDE_GAP = 120;
 
-export type Box = NonNullable<ReturnType<typeof boundsOf>>;
+export type Bounds = NonNullable<ReturnType<typeof boundsOf>>;
 
-export const union = (boxes: Box[]): Box => ({
+export const unionBounds = (boxes: Bounds[]): Bounds => ({
   left: Math.min(...boxes.map((box) => box.left)),
   right: Math.max(...boxes.map((box) => box.right)),
   top: Math.min(...boxes.map((box) => box.top)),
@@ -14,7 +15,7 @@ export const union = (boxes: Box[]): Box => ({
 });
 
 /** What the objects cover. Connectors have no area of their own. */
-export const boxesOf = (objects: readonly BoardObject[]): Box[] =>
+export const boxesOf = (objects: readonly BoardObject[]): Bounds[] =>
   objects.map(boundsOf).filter((box) => box !== null);
 
 /**
@@ -24,7 +25,7 @@ export const boxesOf = (objects: readonly BoardObject[]): Box[] =>
 export function clearLeft(
   { left, top }: { left: number; top: number },
   { w, h }: { w: number; h: number },
-  others: Box[],
+  others: Bounds[],
 ): number {
   const covered = others.some(
     (box) =>
@@ -33,5 +34,5 @@ export function clearLeft(
       box.top < top + h + CLEAR_MARGIN &&
       box.bottom > top - CLEAR_MARGIN,
   );
-  return covered ? Math.ceil(union(others).right) + ASIDE_GAP : left;
+  return covered ? Math.ceil(unionBounds(others).right) + ASIDE_GAP : left;
 }

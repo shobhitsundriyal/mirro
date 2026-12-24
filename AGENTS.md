@@ -69,7 +69,9 @@ A realtime collaborative whiteboard. The deadline is production by 2026-12-25.
 
 - **S6, first item:** export of a board as PNG, SVG or PDF, for everyone who can open it. See below.
 
-Next: the rest of S6 (extras), starting with templates.
+- **S6, second item:** board templates (Retro, User journey, Brainstorm), for editors, from the header or on an empty board. See below.
+
+Next: the rest of S6 (extras), starting with two sync instances over Redis.
 
 ## Decisions worth knowing
 
@@ -104,6 +106,14 @@ Next: the rest of S6 (extras), starting with templates.
 - **SVG has its own serializer** (`export-svg.ts`). `shape-paths.ts` holds the outlines and sizes both use, but a visual change in `shapes.tsx` may need one there too. `e2e/tests/export.spec.ts` compares the two pixel by pixel.
 - **Board text and colours are untrusted in the SVG.** Text goes through `escapeXml` and colours through `parseColor`; write no other board string into it.
 - **Pictures are 2x, or smaller for a large board** (`export-size.ts`). Past its canvas limit a browser returns a blank picture without an error, so a corner pixel is checked and a smaller size tried. Under 100% the user is told.
+
+## Templates
+
+- **They are plain data** in `apps/web/src/board/templates.ts`, so they work offline and need no API. Every item sits in a frame. The tests there check any template you add.
+- **`addTemplate` in `ops.ts` adds one in a single transaction**, as its own undo step. It goes in the middle of the view, or right of everything if that place is taken, connector lines included. Nothing is replaced.
+- **`clearLeft` in `packages/shared/src/place.ts` is the one rule for finding clear space**, shared with the AI worker.
+- **The card on an empty board waits for `loaded`** from `useBoardSession`, or it would flash on a board whose objects are still arriving.
+- **Header menus let Ctrl and Cmd keys through** (`holdKeys` in `HeaderMenu.tsx`) and stop all others, so that Ctrl+Z works straight after picking a template.
 
 ## Working here
 

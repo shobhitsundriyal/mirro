@@ -4,13 +4,13 @@ import {
   elbowPoints,
   type Anchor,
   type BoardObject,
+  type Bounds,
 } from '@mirro/shared';
 import { describe, expect, it } from 'vitest';
 
 import { MAX_EDGES, MAX_NODES, NODE_KINDS, type Diagram } from './actions/diagram';
 import { layoutDiagram } from './diagram-layout';
 import { object } from './fixtures';
-import type { Box } from './place';
 
 const at = { x: 1000, y: 500 };
 
@@ -32,7 +32,7 @@ function draw(input: Diagram, board: BoardObject[] = []) {
 }
 
 /** What a node covers, with the label under an actor. */
-function area({ object: node }: ReturnType<typeof draw>['nodes'][number]): Box {
+function area({ object: node }: ReturnType<typeof draw>['nodes'][number]): Bounds {
   const actor = node.variant === 'actor';
   const extra = actor ? 40 : 0;
   return {

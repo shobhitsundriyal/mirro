@@ -1,8 +1,14 @@
 // A summary in a titled frame: the text, then the action items as sticky notes.
-import type { AiEditRequest, BoardObject, CreateObjectInput } from '@mirro/shared';
+import {
+  type AiEditRequest,
+  type BoardObject,
+  type CreateObjectInput,
+  boxesOf,
+  clearLeft,
+  unionBounds,
+} from '@mirro/shared';
 
 import type { Summary } from './actions/summary';
-import { boxesOf, clearLeft, union } from './place';
 
 const PADDING = 40;
 const WIDTH = 640;
@@ -80,7 +86,7 @@ export function layoutSummary(
   }
 
   const size = { w: WIDTH + 2 * PADDING, h: height + 2 * PADDING };
-  const chosen = union(boxesOf(notes));
+  const chosen = unionBounds(boxesOf(notes));
   const top = Math.round(chosen.top);
   const left = clearLeft({ left: Math.ceil(chosen.right) + BESIDE_GAP, top }, size, boxesOf(board));
 

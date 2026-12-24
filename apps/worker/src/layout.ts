@@ -1,8 +1,14 @@
 // Where the groups go: a grid of titled frames. The model decides the groups, never coordinates.
-import { boundsOf, type AiEditRequest, type BoardObject } from '@mirro/shared';
+import {
+  boundsOf,
+  type AiEditRequest,
+  type BoardObject,
+  boxesOf,
+  clearLeft,
+  unionBounds,
+} from '@mirro/shared';
 
 import type { Group } from './actions/cluster';
-import { boxesOf, clearLeft, union } from './place';
 
 const NOTE_GAP = 20;
 const PADDING = 24;
@@ -50,7 +56,7 @@ export function layoutGroups(
   });
 
   const chosen = new Set(groups.flatMap((group) => group.notes.map((note) => note.id)));
-  const start = union(groups.flatMap((group) => group.notes.map((note) => boundsOf(note)!)));
+  const start = unionBounds(groups.flatMap((group) => group.notes.map((note) => boundsOf(note)!)));
   const others = boxesOf(board.filter((object) => !chosen.has(object.id)));
 
   const top = Math.round(start.top);

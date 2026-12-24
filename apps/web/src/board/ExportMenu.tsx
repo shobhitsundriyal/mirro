@@ -1,18 +1,17 @@
 // The board header's "Export" button, its list of formats, and what an export has to say.
 import type { BoardObject } from '@mirro/shared';
-import { useEffect, useId, useRef, useState, type CSSProperties } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import { ui } from '../ui';
 import { exportBoard, ExportError } from './export-board';
 import type { ExportFormat } from './export-size';
+import { HeaderMenu } from './HeaderMenu';
 
-const FORMATS: { format: ExportFormat; label: string }[] = [
-  { format: 'png', label: 'PNG image' },
-  { format: 'svg', label: 'SVG image' },
-  { format: 'pdf', label: 'PDF document' },
+const FORMATS: { key: ExportFormat; label: string }[] = [
+  { key: 'png', label: 'PNG image' },
+  { key: 'svg', label: 'SVG image' },
+  { key: 'pdf', label: 'PDF document' },
 ];
-
-const MENU_WIDTH = 180;
 
 export interface ExportMessage {
   role: 'alert' | 'status';
@@ -91,92 +90,13 @@ export function ExportMenu({
   exporting: boolean;
   onExport: (format: ExportFormat) => void;
 }) {
-  const listId = useId();
-  const root = useRef<HTMLDivElement>(null);
-  const button = useRef<HTMLButtonElement>(null);
-  const [open, setOpen] = useState(false);
-  // Which edge of the button the list lines up with, so that it stays on a narrow screen.
-  const [side, setSide] = useState<'left' | 'right'>('right');
-
-  useEffect(() => {
-    if (!open) return;
-    const onPointer = (event: PointerEvent) => {
-      if (event.target instanceof Node && !root.current?.contains(event.target)) setOpen(false);
-    };
-    // Captured, so that closing the list is all Escape does.
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return;
-      event.stopPropagation();
-      setOpen(false);
-      button.current?.focus();
-    };
-    document.addEventListener('pointerdown', onPointer, true);
-    window.addEventListener('keydown', onKey, true);
-    return () => {
-      document.removeEventListener('pointerdown', onPointer, true);
-      window.removeEventListener('keydown', onKey, true);
-    };
-  }, [open]);
-
-  const toggle = () => {
-    const right = button.current?.getBoundingClientRect().right ?? 0;
-    setSide(right >= MENU_WIDTH ? 'right' : 'left');
-    setOpen(!open);
-  };
-
   return (
-    <div
-      ref={root}
-      style={{ position: 'relative' }}
-      // The board's shortcuts would otherwise act on keys pressed on these buttons.
-      onKeyDown={(event) => event.stopPropagation()}
-    >
-      <button
-        ref={button}
-        type="button"
-        aria-expanded={open}
-        aria-controls={open ? listId : undefined}
-        disabled={exporting}
-        style={{ ...ui.secondaryButton, ...(exporting && { cursor: 'progress' }) }}
-        onClick={toggle}
-      >
-        {exporting ? 'Exporting…' : 'Export'}
-      </button>
-
-      {open && (
-        <div id={listId} role="group" aria-label="Export as" style={{ ...menuStyle, [side]: 0 }}>
-          {FORMATS.map(({ format, label }) => (
-            <button
-              key={format}
-              type="button"
-              style={ui.secondaryButton}
-              onClick={() => {
-                setOpen(false);
-                button.current?.focus();
-                onExport(format);
-              }}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
-      )}
-    </div>
+    <HeaderMenu
+      label={exporting ? 'Exporting…' : 'Export'}
+      groupLabel="Export as"
+      busy={exporting}
+      items={FORMATS}
+      onPick={onExport}
+    />
   );
 }
-
-const menuStyle: CSSProperties = {
-  position: 'absolute',
-  top: 'calc(100% + 6px)',
-  zIndex: 10,
-  width: MENU_WIDTH,
-  boxSizing: 'border-box',
-  display: 'flex',
-  flexDirection: 'column',
-  gap: 6,
-  padding: 8,
-  background: 'var(--surface)',
-  border: '1px solid var(--border-soft)',
-  borderRadius: 10,
-  boxShadow: 'var(--shadow-float)',
-};
