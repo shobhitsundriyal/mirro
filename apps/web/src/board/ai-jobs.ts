@@ -3,6 +3,7 @@
 import {
   aiJobSchema,
   aiJobsResponseSchema,
+  isReviewable,
   MAX_AI_NOTES,
   type AiEdit,
   type AiJob,
@@ -28,6 +29,7 @@ const DOING: Record<AiJobKind, string> = {
   cluster: 'Grouping notes…',
   diagram: 'Drawing the diagram…',
   summary: 'Summarising notes…',
+  critique: 'Reviewing the board…',
 };
 
 export const progressText = ({ kind, status }: Pick<AiJob, 'kind' | 'status'>): string =>
@@ -86,42 +88,75 @@ export interface NotesToUse {
   usable: boolean;
 }
 
+/** What a request can be made from, and the words for it. */
+interface Source {
+  counts: (object: BoardObject) => boolean;
+  noun: 'note' | 'item';
+  /** Said of everything on the board that counts. */
+  onBoard: string;
+  nothing: string;
+}
+
 /**
- * The selected notes, or every note on the board when none is selected. Blank notes never count.
+ * The selected objects, or all on the board when none is selected, of those that count.
  * `minimum` is the fewest the request makes sense with.
  */
-export function notesToUse(
+function toUse(
   objects: readonly BoardObject[],
   selectedIds: readonly string[],
   minimum: number,
+  { counts, noun, onBoard, nothing }: Source,
 ): NotesToUse {
-  const notes = objects.filter((object) => object.type === 'sticky' && object.text.trim() !== '');
+  const all = objects.filter(counts);
   const wanted = new Set(selectedIds);
-  const selected = notes.filter((note) => wanted.has(note.id));
-  const used = selected.length > 0 ? selected : notes;
-  const ids = used.map((note) => note.id);
+  const selected = all.filter((object) => wanted.has(object.id));
+  const used = selected.length > 0 ? selected : all;
+  const ids = used.map((object) => object.id);
   const refuse = (line: string): NotesToUse => ({ ids, line, usable: false });
 
   if (selected.length > 0 && selected.length < minimum) {
-    return refuse(`Select at least ${minimum} notes, or none to use them all`);
+    return refuse(`Select at least ${minimum} ${noun}s, or none to use them all`);
   }
   if (ids.length > MAX_AI_NOTES) {
-    return refuse(`The AI works with up to ${MAX_AI_NOTES} notes at a time. Select fewer notes.`);
-  }
-  if (ids.length < minimum) {
     return refuse(
-      minimum === 1 ? 'Write on a note first' : `Write on at least ${minimum} notes first`,
+      `The AI works with up to ${MAX_AI_NOTES} ${noun}s at a time. Select fewer ${noun}s.`,
     );
   }
+  if (ids.length < minimum) return refuse(nothing);
   const chosen = selected.length > 0;
   const line =
     ids.length === 1
-      ? `Uses the ${chosen ? 'selected note' : 'only note on the board'}`
+      ? `Uses the ${chosen ? `selected ${noun}` : `only ${noun} ${onBoard}`}`
       : chosen
-        ? `Uses the ${ids.length} selected notes`
-        : `Uses all ${ids.length} notes on the board`;
+        ? `Uses the ${ids.length} selected ${noun}s`
+        : `Uses all ${ids.length} ${noun}s ${onBoard}`;
   return { ids, line, usable: true };
 }
+
+/** For grouping and summarising. Blank notes never count. */
+export const notesToUse = (
+  objects: readonly BoardObject[],
+  selectedIds: readonly string[],
+  minimum: number,
+): NotesToUse =>
+  toUse(objects, selectedIds, minimum, {
+    counts: (object) => object.type === 'sticky' && object.text.trim() !== '',
+    noun: 'note',
+    onBoard: 'on the board',
+    nothing: minimum === 1 ? 'Write on a note first' : `Write on at least ${minimum} notes first`,
+  });
+
+/** For a critique: notes, shapes, text and frames that say something. */
+export const itemsToUse = (
+  objects: readonly BoardObject[],
+  selectedIds: readonly string[],
+): NotesToUse =>
+  toUse(objects, selectedIds, 1, {
+    counts: isReviewable,
+    noun: 'item',
+    onBoard: 'with text on the board',
+    nothing: 'Write something on the board first',
+  });
 
 const count = (amount: number, word: string) => `${amount} ${word}${amount === 1 ? '' : 's'}`;
 

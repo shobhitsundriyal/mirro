@@ -1,12 +1,18 @@
 // One AI job from start to finish. It knows nothing about the queue.
-import { getBoardRole, users } from '@mirro/db';
-import { AI_JOB_MAX_AGE_MS, aiJobKindSchema, canEdit, type AiEditRequest } from '@mirro/shared';
+import { comments, getBoardRole, users } from '@mirro/db';
+import {
+  AI_JOB_MAX_AGE_MS,
+  aiJobKindSchema,
+  canEdit,
+  type AiEditRequest,
+  type AiJobKind,
+} from '@mirro/shared';
 import { SyncError } from '@mirro/shared/sync-client';
-import { eq } from 'drizzle-orm';
+import { and, eq, isNull, sql } from 'drizzle-orm';
 
 import { ask, type Models } from './ask';
 import { GENERIC_FAILURE, readJob, updateJob, type JobDeps } from './jobs';
-import { JobFailure, KINDS, type Kind } from './kinds';
+import { JobFailure, KINDS, type AiComment, type Kind } from './kinds';
 import { LLMError, type LLMProvider } from './llm';
 
 export interface RunJobDeps extends JobDeps {
@@ -40,11 +46,39 @@ async function apply({ sync }: RunJobDeps, boardId: string, edit: AiEditRequest)
   }
 }
 
+/** Comments are stored with the job's success, so that a job run twice never posts twice. */
+async function post(
+  deps: RunJobDeps,
+  jobId: string,
+  boardId: string,
+  { comments: made, result }: { comments: AiComment[]; result: Record<string, number> },
+) {
+  const done = { status: 'succeeded', progress: 100, result } as const;
+  const posted = await updateJob(deps, jobId, done, async (tx) => {
+    await tx.insert(comments).values(
+      made.map((comment, i) => ({
+        ...comment,
+        boardId,
+        isAi: true,
+        // A millisecond apart, so that the most important is listed first.
+        createdAt: sql`now() + ${i} * interval '1 millisecond'`,
+      })),
+    );
+  });
+  if (!posted) return;
+  try {
+    await deps.sync.commentsChanged(boardId, []);
+  } catch (err) {
+    // The comments are stored, and browsers see them when they next fetch.
+    deps.logger.warn({ err, jobId }, 'could not tell sync about the comments');
+  }
+}
+
 /** What every kind of job goes through around its own part. */
 async function perform(
   deps: RunJobDeps,
   job: NonNullable<Awaited<ReturnType<typeof readJob>>>,
-  kind: AiEditRequest['kind'],
+  kind: AiJobKind,
 ) {
   const { db, sync } = deps;
   const { id: jobId, boardId, requestedBy } = job;
@@ -64,6 +98,20 @@ async function perform(
   const build = await KINDS[kind].run({
     input: job.input,
     readBoard,
+    commentedIds: async () => {
+      const rows = await db
+        .select({ objectId: comments.objectId })
+        .from(comments)
+        .where(
+          and(
+            eq(comments.boardId, boardId),
+            isNull(comments.parentId),
+            eq(comments.isAi, true),
+            eq(comments.resolved, false),
+          ),
+        );
+      return new Set(rows.flatMap((row) => row.objectId ?? []));
+    },
     ask: async (request, check) => {
       await running(30);
       const answer = await ask(deps, request, check);
@@ -71,18 +119,19 @@ async function perform(
       return answer;
     },
   });
-  const { create, move, result } = build(await readBoard());
+  const plan = build(await readBoard());
 
   await requireEditor();
+  if ('comments' in plan) return post(deps, jobId, boardId, plan);
   const [user] = await db.select({ name: users.name }).from(users).where(eq(users.id, userId));
   await apply(deps, boardId, {
     jobId,
-    kind,
+    kind: plan.kind,
     requestedBy: { id: userId, name: user?.name ?? '' },
-    create,
-    move,
+    create: plan.create,
+    move: plan.move,
   });
-  await updateJob(deps, jobId, { status: 'succeeded', progress: 100, result });
+  await updateJob(deps, jobId, { status: 'succeeded', progress: 100, result: plan.result });
 }
 
 export async function runJob(deps: RunJobDeps, jobId: string): Promise<RunJobResult> {

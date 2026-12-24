@@ -1,10 +1,11 @@
 // The first process of the stack: prepares it, then stands in for Groq. It speaks as much of the
-// chat completions API as the worker uses, and groups the notes it is sent into two themes.
+// chat completions API as the worker uses. It groups the notes it is sent into two themes, and
+// comments on the first item it is asked to review.
 import { createServer, type IncomingMessage } from 'node:http';
 import { z } from 'zod';
 
 import { PORTS } from '../settings';
-import { FAKE_KEY, THEMES } from './groq-contract';
+import { FAKE_KEY, REMARK, THEMES } from './groq-contract';
 import { prepare } from './prepare';
 
 const requestSchema = z.object({
@@ -12,10 +13,11 @@ const requestSchema = z.object({
     z.object({ role: z.literal('system') }),
     z.object({ role: z.literal('user'), content: z.string() }),
   ]),
-  response_format: z.object({ json_schema: z.object({ name: z.literal('themes') }) }),
+  response_format: z.object({ json_schema: z.object({ name: z.enum(['themes', 'critique']) }) }),
 });
 
 const notesSchema = z.object({ notes: z.array(z.object({ id: z.string() })).min(2) });
+const itemsSchema = z.object({ items: z.tuple([z.object({ id: z.string() })], z.unknown()) });
 
 function json(text: string): unknown {
   try {
@@ -34,6 +36,11 @@ async function read(request: IncomingMessage): Promise<string> {
 function answer(body: string): string | null {
   const request = requestSchema.safeParse(json(body));
   if (!request.success) return null;
+  if (request.data.response_format.json_schema.name === 'critique') {
+    const items = itemsSchema.safeParse(json(request.data.messages[1].content));
+    if (!items.success) return null;
+    return JSON.stringify({ comments: [{ id: items.data.items[0].id, text: REMARK }] });
+  }
   const notes = notesSchema.safeParse(json(request.data.messages[1].content));
   if (!notes.success) return null;
   return JSON.stringify({

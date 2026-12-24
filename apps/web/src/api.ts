@@ -186,6 +186,12 @@ export const api = {
   summarise: (boardId: string, objectIds: string[]): Promise<AiJob> =>
     request(aiJobSchema, `/boards/${boardId}/ai/summary`, { method: 'POST', body: { objectIds } }),
 
+  critique: (boardId: string, objectIds: string[]): Promise<AiJob> =>
+    request(aiJobSchema, `/boards/${boardId}/ai/critique`, {
+      method: 'POST',
+      body: { objectIds },
+    }),
+
   aiJobs: (boardId: string): Promise<AiJobsResponse> =>
     request(jobListSchema, `/boards/${boardId}/ai/jobs`),
 

@@ -17,12 +17,14 @@ export function AiNotices({
   edits,
   onShow,
   onUndo,
+  onShowComments,
 }: {
   session: BoardSession;
   ai: AiJobs;
   edits: AiEditEntry[];
   onShow: (edit: AiEditEntry) => void;
   onUndo: (jobId: string) => void;
+  onShowComments: () => void;
 }) {
   const [arrival, setArrival] = useState<{ jobId: string; session: BoardSession } | null>(null);
 
@@ -58,6 +60,24 @@ export function AiNotices({
             Undo
           </button>
           <button type="button" style={ui.secondaryButton} onClick={() => setArrival(null)}>
+            Dismiss
+          </button>
+        </div>
+      )}
+      {ai.reviewed && (
+        <div style={ui.notice}>
+          <span role="status">Mirro AI left comments</span>
+          <button
+            type="button"
+            style={ui.secondaryButton}
+            onClick={() => {
+              onShowComments();
+              ai.dismissReviewed();
+            }}
+          >
+            Show
+          </button>
+          <button type="button" style={ui.secondaryButton} onClick={ai.dismissReviewed}>
             Dismiss
           </button>
         </div>

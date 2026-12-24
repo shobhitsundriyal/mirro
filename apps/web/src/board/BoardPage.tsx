@@ -669,6 +669,7 @@ function BoardView({ board, user, token }: { board: Board; user: User; token: st
                     edits={aiEdits}
                     onShow={showAiChange}
                     onUndo={undoAiChange}
+                    onShowComments={() => showPanel('comments')}
                   />
                 )}
               </div>

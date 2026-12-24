@@ -153,6 +153,7 @@ describe('the other kinds', () => {
 
   it.each([
     ['summary', { objectIds: ['one'] }],
+    ['critique', { objectIds: ['one'] }],
     ['diagram', { text: 'A logs in', at: { x: 1, y: 2 } }],
   ])('queues a %s', async (kind, payload) => {
     const { res, add } = await send(kind, payload);
@@ -164,12 +165,25 @@ describe('the other kinds', () => {
   it.each([
     ['summary', { objectIds: ids(101) }],
     ['summary', { objectIds: [] }],
+    ['critique', { objectIds: [] }],
     ['diagram', { text: '  ', at: { x: 0, y: 0 } }],
     ['diagram', { text: 'a'.repeat(2001), at: { x: 0, y: 0 } }],
     ['diagram', { text: 'A logs in' }],
   ])('400 for a bad %s request', async (kind, payload) => {
     const { res, add } = await send(kind, payload);
     expect(res.statusCode).toBe(400);
+    expect(add).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['summary', 'notes'],
+    ['critique', 'items'],
+  ])('says what there is too much of for a %s', async (kind, noun) => {
+    const { res, add } = await send(kind, { objectIds: ids(101) });
+    expect(res.statusCode).toBe(400);
+    expect(res.json().error.message).toBe(
+      `The AI works with up to 100 ${noun} at a time. Select fewer ${noun}.`,
+    );
     expect(add).not.toHaveBeenCalled();
   });
 });

@@ -1,8 +1,12 @@
 // Browser-safe. The AI facilitator's contract: limits, jobs, and what an AI edit leaves in the doc.
 import { z } from 'zod';
 
-/** Critique is planned but not built, so it is not a kind yet. */
-export const AI_JOB_KINDS = ['cluster', 'diagram', 'summary'] as const;
+import type { BoardObject } from './objects';
+
+/** The kinds that change the board, so that they can be undone. Critique only leaves comments. */
+export const AI_EDIT_KINDS = ['cluster', 'diagram', 'summary'] as const;
+export const aiEditKindSchema = z.enum(AI_EDIT_KINDS);
+export const AI_JOB_KINDS = [...AI_EDIT_KINDS, 'critique'] as const;
 export const aiJobKindSchema = z.enum(AI_JOB_KINDS);
 export type AiJobKind = z.infer<typeof aiJobKindSchema>;
 
@@ -21,11 +25,25 @@ export const AI_QUEUE = 'ai';
 export const aiJobDataSchema = z.object({ jobId: z.uuid() });
 export type AiJobData = z.infer<typeof aiJobDataSchema>;
 
-/** The notes to group or summarise. The route refuses more than MAX_AI_NOTES with a clear message. */
+/**
+ * The notes to group or summarise, or the items to critique. The route refuses more than
+ * MAX_AI_NOTES with a clear message.
+ */
 export const aiNotesBodySchema = z.strictObject({
   objectIds: z.array(z.string().min(1).max(128)).min(1).max(5000),
 });
 export type AiNotesBody = z.infer<typeof aiNotesBodySchema>;
+
+const REVIEWABLE: ReadonlySet<BoardObject['type']> = new Set([
+  'sticky',
+  'rect',
+  'ellipse',
+  'text',
+  'frame',
+]);
+/** Whether a critique can be about this object: one that says something. */
+export const isReviewable = (object: Pick<BoardObject, 'type' | 'text'>): boolean =>
+  REVIEWABLE.has(object.type) && object.text.trim() !== '';
 
 /** The longest description of a diagram. */
 export const MAX_AI_PROMPT_LENGTH = 2000;
@@ -70,7 +88,7 @@ const placeSchema = z.object({
  * It is written in the same transaction as the edit, so every editor can undo it.
  */
 export const aiEditSchema = z.object({
-  kind: aiJobKindSchema,
+  kind: aiEditKindSchema,
   requestedBy: requesterSchema.nullable(),
   /** Epoch milliseconds. */
   createdAt: z.number().int().nonnegative(),

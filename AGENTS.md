@@ -71,7 +71,9 @@ A realtime collaborative whiteboard. The deadline is production by 2026-12-25.
 
 - **S6, second item:** board templates (Retro, User journey, Brainstorm), for editors, from the header or on an empty board. See below.
 
-Next: the rest of S6 (extras), starting with two sync instances over Redis.
+- **S6, AI critique:** Mirro AI reviews the board and leaves comments, for editors. See The AI facilitator below.
+
+Next: what is left of S6 (extras): two sync instances over Redis, and voice to stickies.
 
 ## Decisions worth knowing
 
@@ -86,7 +88,7 @@ Next: the rest of S6 (extras), starting with two sync instances over Redis.
 
 ## The AI facilitator
 
-- **Flow:** the API checks the role and limits, writes an `ai_jobs` row and queues its id. The worker reads the board through sync, asks the model, checks the answer, and sends one edit to sync (`/internal/boards/:id/aiedits`). Editors see progress through the `ai-job` socket message, and poll in case one is lost.
+- **Flow:** the API checks the role and limits, writes an `ai_jobs` row and queues its id. The worker reads the board through sync, asks the model, checks the answer, and sends one edit to sync (`/internal/boards/:id/aiedits`), or for a critique stores comments. Editors see progress through the `ai-job` socket message, and poll in case one is lost.
 - **The model never gets tools or coordinates.** It sees short aliases (`n1`, `n2`) and returns JSON in a fixed format, which we check. Our code does the layout. Note text is untrusted, and these checks are the protection.
 - **A bad or failed answer gets one try on the backup model**, then a clear error with the board unchanged. When both models are rate limited, the job goes back to waiting.
 - **For grouping, every note is a required field of the answer.** Asked for lists of notes per group, both models dropped or repeated notes from about 40 up. Groq's strict mode is not a full guarantee either, so keep the checks.
@@ -94,6 +96,8 @@ Next: the rest of S6 (extras), starting with two sync instances over Redis.
 - **Ctrl+Z covers the requester's own AI edits** through `ai-undo.ts`, and undoes one step per press. An earlier drag of a note that the AI then moved cannot be undone.
 - **To add a kind of job:** a route calling `startJob` in the API, an entry in `apps/worker/src/kinds.ts`, and its prompt and checks in `actions/`. `run-job.ts` does the steps they share.
 - **Text to diagram is the only free-text request.** The model may answer `supported: false`, which is a sound answer (no backup call) and reaches the user as an error saying what does work.
+- **A critique only leaves comments** (`actions/critique.ts`), so the Y.Doc does not change and there is nothing to undo. It reads notes, shapes, text and frames, and the connectors between them. The comments are stored in the same Postgres transaction as the job's success, so a job run twice posts once.
+- **An item with an open AI comment gets no other** until that one is resolved. This relies on the worker running one job at a time. AI comments have no author, so only board owners can delete them; editors and commenters can resolve them.
 - **Diagrams are laid out with dagre**, then each arrow takes the sides that cross the fewest shapes. `elbowPoints` in `packages/shared` is the one rule for an elbow line, used by the canvas and the worker. A line whose ends leave by the same side goes round the outside.
 - **A summary's text height is estimated from its length** (`summary-layout.ts`), since the worker has no fonts. Its action items are ordinary `lime` notes, so a later request on all notes includes them.
 - **Never log note text, model answers or the key.**

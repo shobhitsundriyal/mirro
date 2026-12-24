@@ -22,6 +22,8 @@ export function useAiJobs(
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [dismissedId, setDismissedId] = useState<string | null>(null);
+  // The critique asked for here whose comments have not been pointed out yet.
+  const [unseenId, setUnseenId] = useState<string | null>(null);
   // Here and not in the panel, so that what was typed survives closing it.
   const [prompt, setPrompt] = useState<Prompt>({ text: '', sent: null });
   const settled = settlePrompt(prompt, jobs);
@@ -91,6 +93,11 @@ export function useAiJobs(
   const groupNotes = (objectIds: string[]) => start(() => api.groupNotes(boardId, objectIds));
   const summarise = (objectIds: string[]) => start(() => api.summarise(boardId, objectIds));
 
+  const critique = async (objectIds: string[]) => {
+    const job = await start(() => api.critique(boardId, objectIds));
+    if (job) setUnseenId(job.id);
+  };
+
   const makeDiagram = async (at: { x: number; y: number }) => {
     const { text } = prompt;
     const job = await start(() => api.makeDiagram(boardId, { text: text.trim(), at }));
@@ -101,16 +108,21 @@ export function useAiJobs(
   const latest = enabled ? jobs.find((job) => job.requestedBy?.id === userId) : undefined;
   const failed = latest?.status === 'failed' && latest.id !== dismissedId ? latest : null;
 
+  const reviewed = latest?.status === 'succeeded' && latest.id === unseenId ? latest : null;
+
   return {
     active,
     busy: active.some((job) => job.requestedBy?.id === userId),
     failed,
     dismissFailed: () => setDismissedId(latest?.id ?? null),
+    reviewed,
+    dismissReviewed: () => setUnseenId(null),
     usedToday: enabled ? usedToday : null,
     pending,
     error,
     groupNotes,
     summarise,
+    critique,
     description: prompt.text,
     setDescription: (text: string) => setPrompt((current) => ({ ...current, text })),
     makeDiagram,

@@ -23,17 +23,18 @@ import { idParamsSchema } from '../plugins/auth.js';
 import type { RouteContext } from './context.js';
 
 const UNAVAILABLE = 'The AI is unavailable right now. Try again soon.';
-const TOO_MANY_NOTES = `The AI works with up to ${MAX_AI_NOTES} notes at a time. Select fewer notes.`;
+const tooMany = (noun: 'notes' | 'items') =>
+  `The AI works with up to ${MAX_AI_NOTES} ${noun} at a time. Select fewer ${noun}.`;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 // The database clock, which also set created_at.
 const newerThan = (ms: number) =>
   gt(aiJobs.createdAt, sql`now() - ${ms} * interval '1 millisecond'`);
 
-/** Each note once, and no more than the model can take. */
-function noteIds(objectIds: string[]): string[] {
+/** Each object once, and no more than the model can take. */
+function uniqueIds(objectIds: string[], noun: 'notes' | 'items' = 'notes'): string[] {
   const unique = [...new Set(objectIds)];
-  if (unique.length > MAX_AI_NOTES) throw new HttpError(400, TOO_MANY_NOTES);
+  if (unique.length > MAX_AI_NOTES) throw new HttpError(400, tooMany(noun));
   return unique;
 }
 
@@ -129,19 +130,25 @@ export const aiRoutes: FastifyPluginAsyncZod<RouteContext & { aiQueue: AiQueue }
     preHandler: auth.requireBoardRole('editor'),
     schema: { params: idParamsSchema, body, response: { 202: aiJobSchema } },
   });
-  const { cluster, diagram, summary } = aiJobKindSchema.enum;
+  const { cluster, diagram, summary, critique } = aiJobKindSchema.enum;
 
   app.post('/boards/:id/ai/cluster', jobRoute(aiNotesBodySchema), async (request, reply) => {
-    const objectIds = noteIds(request.body.objectIds);
+    const objectIds = uniqueIds(request.body.objectIds);
     if (objectIds.length < 2) throw new HttpError(400, 'Select at least 2 notes to group');
     const { params, userId, log } = request;
     return reply.code(202).send(await startJob(cluster, params.id, userId, { objectIds }, log));
   });
 
   app.post('/boards/:id/ai/summary', jobRoute(aiNotesBodySchema), async (request, reply) => {
-    const objectIds = noteIds(request.body.objectIds);
+    const objectIds = uniqueIds(request.body.objectIds);
     const { params, userId, log } = request;
     return reply.code(202).send(await startJob(summary, params.id, userId, { objectIds }, log));
+  });
+
+  app.post('/boards/:id/ai/critique', jobRoute(aiNotesBodySchema), async (request, reply) => {
+    const objectIds = uniqueIds(request.body.objectIds, 'items');
+    const { params, userId, log } = request;
+    return reply.code(202).send(await startJob(critique, params.id, userId, { objectIds }, log));
   });
 
   app.post('/boards/:id/ai/diagram', jobRoute(aiDiagramBodySchema), async (request, reply) => {

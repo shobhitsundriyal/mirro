@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import {
   applyFetched,
   describeEdit,
+  itemsToUse,
   jobListSchema,
   mergeJobs,
   notesToUse,
@@ -102,6 +103,39 @@ describe('notesToUse', () => {
   });
 });
 
+describe('itemsToUse', () => {
+  const board = [
+    note('a'),
+    note('r', 'x', 'rect'),
+    note('f', 'x', 'frame'),
+    note('blank', ' ', 'text'),
+    note('line', 'x', 'connector'),
+  ];
+
+  it('uses every item with text, or the selected ones', () => {
+    expect(itemsToUse(board, ['blank', 'line'])).toEqual({
+      ids: ['a', 'r', 'f'],
+      line: 'Uses all 3 items with text on the board',
+      usable: true,
+    });
+    expect(itemsToUse(board, ['a', 'r']).line).toBe('Uses the 2 selected items');
+    expect(itemsToUse(board, ['f']).line).toBe('Uses the selected item');
+    expect(itemsToUse([note('a')], []).line).toBe('Uses the only item with text on the board');
+  });
+
+  it('refuses none and too many', () => {
+    expect(itemsToUse([], [])).toMatchObject({
+      usable: false,
+      line: 'Write something on the board first',
+    });
+    const many = Array.from({ length: 101 }, (_, i) => note(`n${i}`));
+    expect(itemsToUse(many, [])).toMatchObject({
+      usable: false,
+      line: 'The AI works with up to 100 items at a time. Select fewer items.',
+    });
+  });
+});
+
 describe('wording', () => {
   const edit = (kind: AiEdit['kind']) => ({ kind, created: [], moved: [] }) as unknown as AiEdit;
 
@@ -111,12 +145,13 @@ describe('wording', () => {
     expect(progressText(job({ kind: 'diagram', status: 'running' }))).toBe('Drawing the diagram…');
     expect(progressText(job({ kind: 'summary', status: 'running' }))).toBe('Summarising notes…');
     expect(progressText(job({ kind: 'summary' }))).toBe('Waiting for the AI…');
+    expect(progressText(job({ kind: 'critique', status: 'running' }))).toBe('Reviewing the board…');
   });
 });
 
 describe('jobListSchema', () => {
   it('leaves out a job it cannot read, and keeps the rest', () => {
-    const newer = { ...job({ id: OTHER }), kind: 'critique' };
+    const newer = { ...job({ id: OTHER }), kind: 'translate' };
     const parsed = jobListSchema.safeParse({ jobs: [newer, job()], usedToday: 2 });
     expect(parsed.data).toEqual({ jobs: [job()], usedToday: 2 });
   });

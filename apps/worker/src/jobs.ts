@@ -26,17 +26,28 @@ export async function readJob(db: Db, jobId: string) {
   return row;
 }
 
-/** False if the job was already over (or is gone), so nothing was changed. */
+export type Transaction = Parameters<Parameters<Db['transaction']>[0]>[0];
+
+/**
+ * False if the job was already over (or is gone), so nothing was changed. `alongside` writes what
+ * must be stored with the change or not at all, and only if the job was changed.
+ */
 export async function updateJob(
   { db, sync, logger }: JobDeps,
   jobId: string,
   change: JobChange,
+  alongside?: (tx: Transaction) => Promise<void>,
 ): Promise<boolean> {
-  const [row] = await db
-    .update(aiJobs)
-    .set(change)
-    .where(and(eq(aiJobs.id, jobId), inArray(aiJobs.status, ['queued', 'running'])))
-    .returning();
+  const row = await db.transaction(async (tx) => {
+    // Locks the row, so a second run of the job waits here and then finds it over.
+    const [updated] = await tx
+      .update(aiJobs)
+      .set(change)
+      .where(and(eq(aiJobs.id, jobId), inArray(aiJobs.status, ['queued', 'running'])))
+      .returning();
+    if (updated) await alongside?.(tx);
+    return updated;
+  });
   if (!row) return false;
 
   const kind = aiJobKindSchema.safeParse(row.kind);

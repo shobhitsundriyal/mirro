@@ -1,6 +1,6 @@
 # Mirro
 
-A realtime collaborative whiteboard. Several people edit one board at once, see each other's cursors, and an AI facilitator can cluster sticky notes, turn text into diagrams and summarise a board. A board can start from a template (retro, user journey, brainstorm) and be exported as PNG, SVG or PDF.
+A realtime collaborative whiteboard. Several people edit one board at once, see each other's cursors, and an AI facilitator can cluster sticky notes, turn text into diagrams, summarise a board and leave comments on it as a reviewer. A board can start from a template (retro, user journey, brainstorm) and be exported as PNG, SVG or PDF.
 
 [ARCHITECTURE.md](ARCHITECTURE.md) explains how it works: merging edits, storing boards, and undoing AI edits.
 

@@ -3,7 +3,7 @@ import { MAX_AI_JOBS_PER_DAY, MAX_AI_PROMPT_LENGTH, type BoardObject } from '@mi
 import { useEffect, useId, useState, type CSSProperties, type ReactNode } from 'react';
 
 import { ui } from '../ui';
-import { describeEdit, notesToUse } from './ai-jobs';
+import { describeEdit, itemsToUse, notesToUse } from './ai-jobs';
 import { fullDate, timeAgo } from './time';
 import type { AiEditEntry } from './useAiEdits';
 import type { AiJobs } from './useAiJobs';
@@ -29,10 +29,12 @@ export function AiPanel({
   const recentId = useId();
   const notesId = useId();
   const groupingId = useId();
+  const itemsId = useId();
   const descriptionId = useId();
   const [now, setNow] = useState(Date.now);
   const summary = notesToUse(objects, selection, 1);
   const grouping = notesToUse(objects, selection, 2);
+  const review = itemsToUse(objects, selection);
   // Said only when it is not what the line above already says.
   const groupingReason =
     summary.usable && !grouping.usable
@@ -85,6 +87,18 @@ export function AiPanel({
         )}
       </div>
       <div style={actionStyle}>
+        <span id={itemsId} style={lineStyle}>
+          {review.line}
+        </span>
+        <ActionButton
+          disabled={!review.usable || unavailable}
+          describedBy={itemsId}
+          onClick={() => void ai.critique(review.ids)}
+        >
+          Critique
+        </ActionButton>
+      </div>
+      <div style={actionStyle}>
         <label htmlFor={descriptionId} style={lineStyle}>
           Describe a diagram
         </label>
@@ -108,7 +122,7 @@ export function AiPanel({
         </ActionButton>
       </div>
       <p style={{ ...ui.muted, fontSize: 12 }}>
-        Note text and what you type here are sent to Groq, an outside AI service.
+        Text on the items used, and what you type here, are sent to Groq, an outside AI service.
         {ai.usedToday !== null && (
           <>
             <br />

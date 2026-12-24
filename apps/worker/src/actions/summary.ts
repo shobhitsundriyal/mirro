@@ -5,7 +5,7 @@ import { z } from 'zod';
 import type { Checked } from '../ask';
 import type { LLMRequest } from '../llm';
 import { aliasNotes } from './notes';
-import { cut, jsonSchema, tidyTitle } from './wire';
+import { cut, cutAtWord, jsonSchema, tidyTitle } from './wire';
 
 const MAX_SUMMARY_LENGTH = 1200;
 const MAX_ACTIONS = 8;
@@ -40,17 +40,6 @@ export function buildSummaryRequest(notes: readonly BoardObject[]): Omit<LLMRequ
     schema: jsonSchema(answerSchema),
     maxTokens: 4000,
   };
-}
-
-/** Ends after a whole word, where the script has spaces to end at. */
-function cutAtWord(text: string, max: number): string {
-  const characters = [...text.trim()];
-  if (characters.length <= max) return characters.join('');
-  const kept = characters.slice(0, max + 1).join('');
-  const space = kept.search(/\s\S*$/);
-  return (
-    space > kept.length / 2 ? kept.slice(0, space) : characters.slice(0, max).join('')
-  ).trim();
 }
 
 export function checkSummary(answer: unknown): Checked<Summary> {

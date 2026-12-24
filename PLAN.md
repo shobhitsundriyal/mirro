@@ -236,7 +236,7 @@ The flow is the same for all features:
 | (a) Cluster | Frames with theme labels. The selected stickies are moved into them (we change their x, y and parentId and copy nothing) |
 | (b) Text → diagram | Shapes (with variants: db = cylinder, user = actor, queue = parallelogram) plus connectors, all editable |
 | (c) Summary | A summary frame with a text block and action-item stickies |
-| Bonus: Critique | Comments pinned on the relevant objects, authored by "Mirro AI" |
+| Bonus: Critique (built) | Up to 8 comments pinned on the relevant objects, authored by "Mirro AI". It changes nothing in the doc, so steps 4 and 5 do not apply |
 
 ### How the AI edit stays undoable for everyone (walkthrough answer)
 - In the same transaction as the edit, sync records the **inverse** in `doc.getMap('aiEdits')[jobId]`: the objects it created, plus the previous x, y and parentId of objects it moved. That record syncs with the doc.
@@ -255,7 +255,7 @@ The flow is the same for all features:
 | G1 Export PDF (built) | One page holding the picture as a JPEG, written by a small writer of our own instead of jsPDF: nothing to load, and it works offline |
 | G1 Templates (built) | Retro (Went well / To improve / Actions frames), User journey (5 stages × 4 lanes, a note per cell), Brainstorm (Question, Ideas and Best ideas frames), each with prompt notes. Applied as one CRDT transaction and one undo step, in clear space. Picked from the header or on an empty board |
 | Bonus: Redis 2 instances | `@hocuspocus/extension-redis`. docker-compose runs 2 sync instances behind nginx with round-robin. Demo: two browsers on different instances seeing each other live |
-| Bonus: AI critique | See section 8. It leaves comments |
+| Bonus: AI critique (built) | See section 8. It leaves comments |
 | Bonus: Voice → stickies | The browser `MediaRecorder` sends audio to the API, which transcribes it (Web Speech API in the browser as a free fallback). The LLM splits the text into ideas, which become stickies |
 
 ---

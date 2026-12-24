@@ -6,6 +6,7 @@ import { aiJobs } from '@mirro/db';
 import {
   aiJobSchema,
   aiJobsResponseSchema,
+  commentSchema,
   listObjects,
   MAX_AI_JOBS_PER_DAY,
   undoAiEdit,
@@ -14,6 +15,7 @@ import {
 } from '@mirro/shared';
 import type { LLMRequest } from '@mirro/worker/llm';
 import { LLMError } from '@mirro/worker/llm';
+import { runJob } from '@mirro/worker/run-job';
 import { createAiWorker } from '@mirro/worker/worker';
 import { Queue } from 'bullmq';
 import { eq } from 'drizzle-orm';
@@ -296,6 +298,161 @@ describe('diagrams and summaries', () => {
       }
     }
     expect(stack.enqueued).toHaveLength(queued);
+  });
+});
+
+const itemsSchema = z.object({ items: z.array(z.object({ id: z.string(), text: z.string() })) });
+
+/** Comments on the items with these texts. */
+function remarks(request: LLMRequest, ...texts: string[]) {
+  const parsed = itemsSchema.safeParse(JSON.parse(request.user));
+  if (!parsed.success) throw parsed.error;
+  return {
+    comments: texts.map((text) => ({
+      id: parsed.data.items.find((item) => item.text === text)!.id,
+      text: `About ${text}`,
+    })),
+  };
+}
+
+const commentsOn = (boardId: string, token: string) =>
+  stack.ok(z.array(commentSchema), 'GET', `/boards/${boardId}/comments`, { token });
+
+describe('critique', () => {
+  const failed = (error: string) => ({ status: 'failed', error });
+
+  it('leaves comments by the AI, pinned to the items, and changes nothing else', async () => {
+    const { boardId, editor, viewer, ids } = await boardWithNotes();
+    const before = await stack.objects(boardId, editor.token);
+    const watcher = await stack.connect(boardId, viewer.token);
+    respond = async (request) => remarks(request, 'dogs bark', 'cats purr');
+
+    const row = await finished(boardId, editor, 'critique', { objectIds: ids });
+    expect(row).toMatchObject({ status: 'succeeded', progress: 100, result: { comments: 2 } });
+
+    const comments = await commentsOn(boardId, viewer.token);
+    expect(comments).toMatchObject(
+      [
+        { objectId: ids[1], x: 250, y: 0, body: 'About dogs bark' },
+        { objectId: ids[0], x: 100, y: 0, body: 'About cats purr' },
+      ].map((comment) => ({ ...comment, isAi: true, author: null, parentId: null })),
+    );
+    await waitFor(
+      () => watcher.messages.some((message) => message.type === 'comments'),
+      'the comments signal',
+    );
+    watcher.destroy();
+    expect(await stack.objects(boardId, editor.token)).toEqual(before);
+  });
+
+  it('is for editors only', async () => {
+    const { boardId, commenter, viewer, ids } = await boardWithNotes();
+    const queued = stack.enqueued.length;
+    for (const { token } of [viewer, commenter]) {
+      const path = `/boards/${boardId}/ai/critique`;
+      const response = await stack.request('POST', path, { token, body: { objectIds: ids } });
+      expect(response.status).toBe(403);
+    }
+    expect(stack.enqueued).toHaveLength(queued);
+  });
+
+  it('comments again on an item only once its open comment is resolved', async () => {
+    const { boardId, owner, ids } = await boardWithNotes();
+    const run = (objectIds: string[]) => finished(boardId, owner, 'critique', { objectIds });
+    const bodies = async () =>
+      (await commentsOn(boardId, owner.token)).map((comment) => comment.body);
+    let calls = 0;
+    let texts = ['cats purr'];
+    respond = async (request) => {
+      calls++;
+      return remarks(request, ...texts);
+    };
+    await run(ids);
+
+    texts = ['cats purr', 'dogs bark'];
+    expect(await run(ids)).toMatchObject({ status: 'succeeded', result: { comments: 1 } });
+    expect(await bodies()).toEqual(['About cats purr', 'About dogs bark']);
+
+    expect(await run(ids.slice(0, 2))).toMatchObject(
+      failed(
+        'Mirro AI already has an open comment on everything here. ' +
+          'Resolve those comments to get new ones.',
+      ),
+    );
+    expect(calls).toBe(2);
+
+    const [first] = await commentsOn(boardId, owner.token);
+    await stack.ok(z.unknown(), 'PATCH', `/boards/${boardId}/comments/${first!.id}`, {
+      token: owner.token,
+      body: { resolved: true },
+    });
+    expect(await run(ids)).toMatchObject({ status: 'succeeded', result: { comments: 1 } });
+    expect(await bodies()).toEqual(['About cats purr', 'About dogs bark', 'About cats purr']);
+  });
+
+  it('posts once however often the job is run', async () => {
+    const { boardId, editor, ids } = await boardWithNotes();
+    const ignore = () => {};
+    const again = () =>
+      runJob(
+        {
+          db: stack.db,
+          sync: stack.syncClient,
+          provider,
+          models: { main: 'main', backup: 'backup' },
+          logger: { info: ignore, warn: ignore, error: ignore },
+        },
+        stack.enqueued.at(-1)!,
+      );
+    let calls = 0;
+    respond = async (request) => {
+      // A second run of the same job, which finishes while the first is still asking.
+      if (++calls === 1) await again();
+      return remarks(request, 'cats purr');
+    };
+
+    await finished(boardId, editor, 'critique', { objectIds: ids });
+    expect(calls).toBe(2);
+    await again();
+    expect(calls).toBe(2);
+    expect(await commentsOn(boardId, editor.token)).toHaveLength(1);
+  });
+
+  it('says so when there is nothing to say, without asking again', async () => {
+    const { boardId, editor, ids } = await boardWithNotes();
+    let calls = 0;
+    respond = async () => {
+      calls++;
+      return { comments: [] };
+    };
+    expect(await finished(boardId, editor, 'critique', { objectIds: ids })).toMatchObject(
+      failed('The AI found nothing to comment on.'),
+    );
+    expect(calls).toBe(1);
+  });
+
+  it('leaves no comments after two bad answers', async () => {
+    const { boardId, editor, ids } = await boardWithNotes();
+    respond = async () => ({ comments: [{ id: 'n99', text: 'What is this?' }] });
+    expect(await finished(boardId, editor, 'critique', { objectIds: ids })).toMatchObject(
+      failed('The AI could not review this. Nothing was changed. Please try again.'),
+    );
+    expect(await commentsOn(boardId, editor.token)).toEqual([]);
+  });
+
+  it('leaves no comments for an editor demoted while the model thinks', async () => {
+    const { boardId, owner, editor, ids } = await boardWithNotes();
+    respond = async (request) => {
+      await stack.ok(z.unknown(), 'PATCH', `/boards/${boardId}/members/${editor.id}`, {
+        token: owner.token,
+        body: { role: 'viewer' },
+      });
+      return remarks(request, 'cats purr');
+    };
+    expect(await finished(boardId, editor, 'critique', { objectIds: ids })).toMatchObject(
+      failed('You can no longer edit this board.'),
+    );
+    expect(await commentsOn(boardId, owner.token)).toEqual([]);
   });
 });
 

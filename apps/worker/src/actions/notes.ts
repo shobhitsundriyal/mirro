@@ -1,4 +1,4 @@
-// How sticky notes are put to the model: short ids in reading order, and texts that fit.
+// How notes and other items are put to the model: short ids in reading order, and texts that fit.
 import type { BoardObject } from '@mirro/shared';
 
 /** Keeps a full request inside the provider's tokens-per-minute limit. */
@@ -30,10 +30,16 @@ function fit(texts: string[]): string[] {
   return texts;
 }
 
+/** Objects in reading order under short ids, with their texts cut to fit together. */
+export function aliasObjects(objects: readonly BoardObject[]) {
+  const ordered = [...objects].sort((a, b) => a.y - b.y || a.x - b.x);
+  const texts = fit(ordered.map((object) => object.text));
+  const aliases = new Map(ordered.map((object, index) => [`n${index + 1}`, object]));
+  return { aliases, texts };
+}
+
 export function aliasNotes(notes: readonly BoardObject[]) {
-  const ordered = [...notes].sort((a, b) => a.y - b.y || a.x - b.x);
-  const texts = fit(ordered.map((note) => note.text));
-  const aliases = new Map(ordered.map((note, index) => [`n${index + 1}`, note]));
+  const { aliases, texts } = aliasObjects(notes);
   const user = JSON.stringify({ notes: texts.map((text, i) => ({ id: `n${i + 1}`, text })) });
   return { aliases, user };
 }
