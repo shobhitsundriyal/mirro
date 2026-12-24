@@ -67,7 +67,9 @@ A realtime collaborative whiteboard. The deadline is production by 2026-12-25.
 
 - **S5:** browser tests (`e2e`), GitHub checks and `ARCHITECTURE.md`. The browser tests have not been run against production yet.
 
-Next: S6 (extras).
+- **S6, first item:** export of a board as PNG, SVG or PDF, for everyone who can open it. See below.
+
+Next: the rest of S6 (extras), starting with templates.
 
 ## Decisions worth knowing
 
@@ -94,6 +96,15 @@ Next: S6 (extras).
 - **A summary's text height is estimated from its length** (`summary-layout.ts`), since the worker has no fonts. Its action items are ordinary `lime` notes, so a later request on all notes includes them.
 - **Never log note text, model answers or the key.**
 
+## Export
+
+- **It all happens in the browser**, with no library, so it works offline. An old version being previewed is exported as shown.
+- **The file follows the viewer's theme**, canvas colour included but without the dots. The user chose this.
+- **PNG and PDF are drawn by `ObjectsLayer` on a second, hidden stage** (`export-board.tsx`), because the visible one mounts only what is near the screen. The PDF is one page holding a JPEG, so any script shows correctly, but its text cannot be selected.
+- **SVG has its own serializer** (`export-svg.ts`). `shape-paths.ts` holds the outlines and sizes both use, but a visual change in `shapes.tsx` may need one there too. `e2e/tests/export.spec.ts` compares the two pixel by pixel.
+- **Board text and colours are untrusted in the SVG.** Text goes through `escapeXml` and colours through `parseColor`; write no other board string into it.
+- **Pictures are 2x, or smaller for a large board** (`export-size.ts`). Past its canvas limit a browser returns a blank picture without an error, so a corner pixel is checked and a smaller size tried. Under 100% the user is told.
+
 ## Working here
 
 - `pnpm dev` starts everything. Someone may already be running it, so do not stop servers you did not start.
@@ -111,3 +122,4 @@ Next: S6 (extras).
 - Someone removed while their board is closed keeps the local copy in their browser.
 - The Space key does not activate a focused button on the board page, because the canvas uses it to pan.
 - Two people can get the same cursor colour.
+- Export was tested in Chromium only. An exported SVG uses the reader's own system font, so text widths can differ a little on another machine.

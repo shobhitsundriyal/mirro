@@ -26,6 +26,24 @@ export interface TextLayout {
   ellipsis: boolean;
 }
 
+/** What the canvas and the export give a Konva text node, so that both wrap it alike. */
+export function labelTextAttrs(text: string, layout: TextLayout) {
+  return {
+    width: layout.w,
+    height: layout.h,
+    padding: layout.padding,
+    align: layout.align,
+    verticalAlign: layout.vertical,
+    text,
+    fontSize: layout.fontSize,
+    fontStyle: layout.bold ? 'bold' : 'normal',
+    fontFamily: TEXT_FONT,
+    lineHeight: LINE_HEIGHT,
+    wrap: layout.singleLine ? 'none' : 'word',
+    ellipsis: layout.ellipsis,
+  };
+}
+
 /** A one-line label: `h` is the height of that line. */
 function label(x: number, y: number, w: number, fontSize: number, color: string): TextLayout {
   return {

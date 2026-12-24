@@ -1,6 +1,6 @@
 # Mirro
 
-A realtime collaborative whiteboard. Several people edit one board at once, see each other's cursors, and an AI facilitator can cluster sticky notes, turn text into diagrams and summarise a board.
+A realtime collaborative whiteboard. Several people edit one board at once, see each other's cursors, and an AI facilitator can cluster sticky notes, turn text into diagrams and summarise a board. A board can be exported as PNG, SVG or PDF.
 
 [ARCHITECTURE.md](ARCHITECTURE.md) explains how it works: merging edits, storing boards, and undoing AI edits.
 
@@ -52,7 +52,7 @@ The AI features need a Groq key. Create one at console.groq.com, turn on Zero Da
 
 ## Browser tests
 
-`pnpm test:e2e` builds the app and tests it in Chromium: six people editing at once, working offline, loading 2,000 objects, the AI with undo, and the roles. It needs `pnpm infra:up`, and once:
+`pnpm test:e2e` builds the app and tests it in Chromium: six people editing at once, working offline, loading 2,000 objects, the AI with undo, exporting a board, and the roles. It needs `pnpm infra:up`, and once:
 
 ```sh
 pnpm --filter @mirro/e2e exec playwright install chromium

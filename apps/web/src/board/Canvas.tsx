@@ -53,7 +53,8 @@ import { useTheme } from '../theme';
 import { PALETTES, penColor } from './palette';
 import { applyDetailWithin, LOW_DETAIL_ZOOM } from './lod';
 import { ObjectsLayer } from './ObjectsLayer';
-import { asLine, OutlineRect, penStyle, scaleHandle, type PointerHandlers } from './shapes';
+import { asLine, penStyle } from './shape-paths';
+import { OutlineRect, scaleHandle, type PointerHandlers } from './shapes';
 import type { Peer } from './presence';
 import {
   createConnector,

@@ -25,6 +25,7 @@ import { AiNotices } from './AiNotices';
 import { AiPanel } from './AiPanel';
 import { Canvas, type CanvasHandle, type Pen, type Pending, type Tool } from './Canvas';
 import { CommentsPanel } from './CommentsPanel';
+import { ExportMenu, ExportNotice, useBoardExport } from './ExportMenu';
 import { centreOf } from './geometry';
 import { HistoryPanel, PreviewBanner, RestoreNotice } from './HistoryPanel';
 import {
@@ -248,6 +249,7 @@ function BoardView({ board, user, token }: { board: Board; user: User; token: st
     status,
   });
   const { preview } = history;
+  const exporter = useBoardExport(board.title);
   // A preview starts with nothing selected, being typed or half-made.
   if (preview && (selection.length > 0 || editingId || pending || tool !== 'select')) {
     setSelection([]);
@@ -493,6 +495,13 @@ function BoardView({ board, user, token }: { board: Board; user: User; token: st
             Comments{comments.openCount > 0 && ` (${comments.openCount})`}
           </button>
         )}
+        {!denied && session && (
+          <ExportMenu
+            exporting={exporter.exporting}
+            // What is on screen: an old version while it is being looked at.
+            onExport={(format) => void exporter.start(preview ? preview.objects : objects, format)}
+          />
+        )}
         <NotificationBell />
         {manageable && !denied && (
           <button type="button" style={shareButtonStyle} onClick={() => setSharing(true)}>
@@ -613,6 +622,9 @@ function BoardView({ board, user, token }: { board: Board; user: User; token: st
                 </div>
               </div>
               <div style={noticesStyle}>
+                {exporter.message && (
+                  <ExportNotice message={exporter.message} onDismiss={exporter.dismiss} />
+                )}
                 {history.notice && history.notice.session === session && editable && (
                   <RestoreNotice
                     key={history.notice.id}
