@@ -61,7 +61,7 @@ A realtime collaborative whiteboard. The deadline is production by 2026-12-25.
 - **S2.5:** production deploy with Docker Compose behind Caddy.
 - **S3:** share dialog, version history, 2,000-object performance, comments, mentions, notifications.
 - **After S3:** the product limits above, pending email invites, a workspace members dialog, a delete button for board owners, a dotted canvas background, dragging out rectangles, ellipses and frames to size (`dragBox` in `geometry.ts`), see-through fill colours for shapes, and picking the shape before placing it.
-- **S3.5:** the "sticky wall" look, forest green in light and charcoal with lime in dark: a split sign-in page with an illustration, a boards page with a workspace sidebar and cards, and a canvas in the same colours.
+- **S3.5:** the "sticky wall" look, forest green in light and charcoal with lime in dark: a split sign-in page with an illustration (in dark, charcoal beside a forest green form), a boards page with a workspace sidebar and cards, and a canvas in the same colours.
 
 - **S4:** the AI facilitator, with Group notes, Text to diagram and Summarise. See below.
 

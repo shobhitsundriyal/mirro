@@ -706,6 +706,17 @@
   }
 }
 
+:root[data-theme='dark'] .auth {
+  /* Forest green behind the form, so it stands apart from the charcoal illustration. The other
+     values are the usual dark ones, re-tuned to read on green. */
+  --surface: #16301f;
+  --chip-bg: #16301f;
+  --text-soft: #e0e8dc;
+  --muted: #b7c9b8;
+  --border: #477153;
+  background: #23492f;
+}
+
 /* On dark, the surface colour would make the chosen half look like a hole. */
 :root[data-theme='dark'] .segmented button[aria-pressed='true'] {
   background: var(--border);
