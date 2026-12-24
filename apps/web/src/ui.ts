@@ -66,4 +66,19 @@ export const ui = {
     alignSelf: 'flex-start',
   } satisfies CSSProperties,
   error: { margin: 0, color: 'var(--danger)', fontSize: 14 } satisfies CSSProperties,
+  /** A message over the canvas. Several stack in one column, which lets clicks through. */
+  notice: {
+    pointerEvents: 'auto',
+    maxWidth: '100%',
+    boxSizing: 'border-box',
+    display: 'flex',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: 10,
+    padding: '8px 12px',
+    fontSize: 14,
+    background: 'var(--surface)',
+    borderRadius: 10,
+    boxShadow: 'var(--shadow-float)',
+  } satisfies CSSProperties,
 } as const;

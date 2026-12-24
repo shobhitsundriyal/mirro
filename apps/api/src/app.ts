@@ -6,6 +6,8 @@ import Fastify, { type FastifyRequest, type FastifyServerOptions } from 'fastify
 import { serializerCompiler, validatorCompiler } from 'fastify-type-provider-zod';
 import { registerErrorHandlers } from './errors.js';
 import { createAuth } from './plugins/auth.js';
+import type { AiQueue } from './ai-queue.js';
+import { aiRoutes } from './routes/ai.js';
 import { authRoutes } from './routes/auth.js';
 import { boardRoutes } from './routes/boards.js';
 import { commentRoutes } from './routes/comments.js';
@@ -16,7 +18,7 @@ import { notificationRoutes } from './routes/notifications.js';
 import { shareLinkRoutes } from './routes/share-links.js';
 import { versionRoutes } from './routes/versions.js';
 import { workspaceRoutes } from './routes/workspaces.js';
-import type { SyncClient } from './sync-client.js';
+import type { SyncClient } from '@mirro/shared/sync-client';
 
 export const HEALTH_CHECK_TIMEOUT_MS = 2000;
 const AUTH_RATE_LIMIT_MAX = 20;
@@ -32,6 +34,7 @@ export interface AppDeps {
   db: Db;
   jwtSecret: string;
   sync: SyncClient;
+  aiQueue: AiQueue;
   /** Registers the unauthenticated test hooks. Never enable for real users. */
   evalHooks: boolean;
   /** Signups and logins allowed per IP per minute. */
@@ -131,6 +134,7 @@ export function buildApp(deps: AppDeps) {
   app.register(versionRoutes, prefixed);
   app.register(commentRoutes, prefixed);
   app.register(notificationRoutes, prefixed);
+  app.register(aiRoutes, { ...prefixed, aiQueue: deps.aiQueue });
   if (deps.evalHooks) app.register(evalRoutes, prefixed);
 
   app.get('/health', async (request, reply) => {

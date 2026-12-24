@@ -1,7 +1,7 @@
 // The real API, the real sync server and real Postgres, in this process.
 import { randomBytes, randomUUID } from 'node:crypto';
 import { buildApp } from '@mirro/api/app';
-import { createSyncClient, type SyncClient } from '@mirro/api/sync-client';
+import { createSyncClient, type SyncClient } from '@mirro/shared/sync-client';
 import { boardSnapshots, boardUpdates, createDb } from '@mirro/db';
 import {
   authResponseSchema,
@@ -12,6 +12,8 @@ import {
   type Role,
 } from '@mirro/shared';
 import { createSyncServer, type SyncServerOptions } from '@mirro/sync/server';
+import type { LLMProvider } from '@mirro/worker/llm';
+import { runJob } from '@mirro/worker/run-job';
 import { asc, eq } from 'drizzle-orm';
 import { inject } from 'vitest';
 import * as Y from 'yjs';
@@ -30,6 +32,8 @@ export interface StackOptions {
   evalHooks?: boolean;
   /** Makes the API's "access changed" call to sync fail. */
   failAccessChanged?: boolean;
+  /** Runs AI jobs in this process with a fake model. Without it they are only queued. */
+  ai?: { provider: LLMProvider };
 }
 
 export interface RequestOptions {
@@ -96,6 +100,27 @@ export async function startStack(options: StackOptions = {}) {
         ? Promise.reject(new Error('access-changed is down'))
         : sync.client.accessChanged(userId),
     closeBoard: (boardId) => sync.client.closeBoard(boardId),
+    applyAiEdit: (boardId, edit) => sync.client.applyAiEdit(boardId, edit),
+    aiJobChanged: (boardId, job) => sync.client.aiJobChanged(boardId, job),
+  };
+
+  /** What the API put in the AI queue. */
+  const enqueued: string[] = [];
+  const running: Promise<unknown>[] = [];
+  const aiQueue = {
+    async add(jobId: string) {
+      enqueued.push(jobId);
+      if (!options.ai) return;
+      const deps = {
+        db,
+        sync: delegate,
+        provider: options.ai.provider,
+        models: { main: 'main', backup: 'backup' },
+        logger: { info: ignore, warn: record, error: record },
+      };
+      // Not awaited: a real worker runs after the request is answered.
+      running.push(runJob(deps, jobId));
+    },
   };
 
   const app = buildApp({
@@ -104,6 +129,7 @@ export async function startStack(options: StackOptions = {}) {
     db,
     jwtSecret: JWT_SECRET,
     sync: delegate,
+    aiQueue,
     evalHooks: options.evalHooks ?? true,
     authRateLimitMax: 100_000,
   });
@@ -233,6 +259,9 @@ export async function startStack(options: StackOptions = {}) {
   return {
     db,
     logs,
+    enqueued,
+    /** Resolves when every job started so far is over. */
+    aiIdle: () => Promise.all(running),
     get sync() {
       return sync.server;
     },
@@ -271,6 +300,7 @@ export async function startStack(options: StackOptions = {}) {
       return extra;
     },
     async stop(): Promise<void> {
+      await Promise.allSettled(running);
       for (const client of clients) client.destroy();
       await app.close();
       await sync.server.destroy();

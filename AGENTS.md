@@ -11,7 +11,7 @@ A realtime collaborative whiteboard. The deadline is production by 2026-12-25.
 | `apps/web`        | React + react-konva canvas, with an IndexedDB copy of the board for offline |
 | `apps/api`        | Fastify REST: login, workspaces, boards, roles, comments, versions          |
 | `apps/sync`       | Hocuspocus (Yjs over WebSocket): live edits, saving, version snapshots      |
-| `apps/worker`     | BullMQ worker for AI jobs. Only a shell until S4                            |
+| `apps/worker`     | BullMQ worker for AI jobs: asks the model, lays out the result              |
 | `packages/shared` | Zod schemas, roles, limits, and the Yjs board helpers                       |
 | `packages/db`     | Drizzle schema, migrations and access queries                               |
 | `tests`           | Integration tests against real Postgres, API and sync; the board seeder     |
@@ -23,7 +23,7 @@ A realtime collaborative whiteboard. The deadline is production by 2026-12-25.
 3. **Roles are enforced on the server**, on both REST and the socket. Hiding a button is not a permission check.
 4. **Sync runs as one instance until S6.** Boards live in that process's memory.
 5. **Production data is real.** Migrations must be safe on existing rows.
-6. **The LLM provider is not chosen yet.** Do not pick one without asking.
+6. **The LLM provider is Groq, on its free plan**, behind the `LLMProvider` interface in `apps/worker/src/llm.ts`. Model names are settings. Tests use a fake provider and must never call Groq.
 7. **The API and sync URLs stay configurable**, because the web app may move to another host.
 8. **The eval hooks in `PLAN.md` section 10 are a fixed contract.** Do not change their shape.
 9. **Never commit secrets or server access details.** This repo is public.
@@ -35,8 +35,10 @@ A realtime collaborative whiteboard. The deadline is production by 2026-12-25.
 | Boards per workspace | 5                                      | `MAX_BOARDS_PER_WORKSPACE`               |
 | Workspaces per owner | 3, plus the default one made at signup | `MAX_EXTRA_WORKSPACES`                   |
 | People per workspace | 20, besides the creator                | `MAX_WORKSPACE_MEMBERS`                  |
+| AI requests          | 10 per person in 24 hours, one running | `MAX_AI_JOBS_PER_DAY` in `ai.ts`         |
+| Notes per AI request | 100                                    | `MAX_AI_NOTES` in `ai.ts`                |
 
-- The API enforces them all and answers 409. It locks the workspace or user row before counting, so parallel requests cannot go over.
+- The API enforces them all and answers 409 (429 for the daily AI limit, 400 for too many notes). It locks the workspace or user row before counting, so parallel requests cannot go over.
 - The people limit counts everyone with access to the workspace or any of its boards, plus invited emails that have not signed up, each person once. Joining through a share link counts too.
 - Only workspaces a person created count. Workspaces they were invited to do not, even as an owner.
 - Anything already over a limit keeps working; only creating more is refused.
@@ -60,7 +62,9 @@ A realtime collaborative whiteboard. The deadline is production by 2026-12-25.
 - **After S3:** the product limits above, pending email invites, a workspace members dialog, a delete button for board owners, a dotted canvas background, dragging out rectangles, ellipses and frames to size (`dragBox` in `geometry.ts`), see-through fill colours for shapes, and picking the shape before placing it.
 - **S3.5:** the "sticky wall" look, forest green in light and charcoal with lime in dark: a split sign-in page with an illustration, a boards page with a workspace sidebar and cards, and a canvas in the same colours.
 
-Next: S4 (AI facilitator), S5 (hardening), S6 (extras).
+- **S4:** the AI facilitator, with Group notes, Text to diagram and Summarise. See below.
+
+Next: S5 (hardening), S6 (extras).
 
 ## Decisions worth knowing
 
@@ -73,6 +77,20 @@ Next: S4 (AI facilitator), S5 (hardening), S6 (extras).
 - **Colours live in two places.** Pages and the canvas background use the variables in `apps/web/src/index.css`; Konva cannot read those, so canvas objects use `board/palette.ts` and `board/sticky.ts`. Change both, for light and dark. Boards store pen and shape fill colours as values, so do not change those; sticky colours are stored by name. New notes are `lime`; the name `default` means yellow and must stay so, because older notes use it. The main colour is lime in dark, so text on it uses `--on-color`, never plain white.
 - **A board card's cover is decoration made from the board's id** (`board-cover.ts`). It does not show what is on the board.
 
+## The AI facilitator
+
+- **Flow:** the API checks the role and limits, writes an `ai_jobs` row and queues its id. The worker reads the board through sync, asks the model, checks the answer, and sends one edit to sync (`/internal/boards/:id/aiedits`). Editors see progress through the `ai-job` socket message, and poll in case one is lost.
+- **The model never gets tools or coordinates.** It sees short aliases (`n1`, `n2`) and returns JSON in a fixed format, which we check. Our code does the layout. Note text is untrusted, and these checks are the protection.
+- **A bad or failed answer gets one try on the backup model**, then a clear error with the board unchanged. When both models are rate limited, the job goes back to waiting.
+- **For grouping, every note is a required field of the answer.** Asked for lists of notes per group, both models dropped or repeated notes from about 40 up. Groq's strict mode is not a full guarantee either, so keep the checks.
+- **Every editor can undo an AI edit.** Its record sits in the doc's `aiEdits` map, written in the same transaction, and also stops a job from being applied twice. The newest 20 are kept. Undo (`undoAiEdit`) keeps what people did since: moved notes stay, and a frame whose title was changed stays.
+- **Ctrl+Z covers the requester's own AI edits** through `ai-undo.ts`, and undoes one step per press. An earlier drag of a note that the AI then moved cannot be undone.
+- **To add a kind of job:** a route calling `startJob` in the API, an entry in `apps/worker/src/kinds.ts`, and its prompt and checks in `actions/`. `run-job.ts` does the steps they share.
+- **Text to diagram is the only free-text request.** The model may answer `supported: false`, which is a sound answer (no backup call) and reaches the user as an error saying what does work.
+- **Diagrams are laid out with dagre**, then each arrow takes the sides that cross the fewest shapes. `elbowPoints` in `packages/shared` is the one rule for an elbow line, used by the canvas and the worker. A line whose ends leave by the same side goes round the outside.
+- **A summary's text height is estimated from its length** (`summary-layout.ts`), since the worker has no fonts. Its action items are ordinary `lime` notes, so a later request on all notes includes them.
+- **Never log note text, model answers or the key.**
+
 ## Working here
 
 - `pnpm dev` starts everything. Someone may already be running it, so do not stop servers you did not start.
@@ -83,6 +101,7 @@ Next: S4 (AI facilitator), S5 (hardening), S6 (extras).
 
 ## Known gaps
 
+- At phone width a side panel (History, Comments, AI) leaves only a strip of the canvas.
 - When a board is deleted, other people's browsers keep their local copy of it, which the app no longer shows.
 - Someone removed while their board is closed keeps the local copy in their browser.
 - The Space key does not activate a focused button on the board page, because the canvas uses it to pan.

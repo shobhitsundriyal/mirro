@@ -3,22 +3,33 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
+  "exports": {
+    "./llm": "./src/llm.ts",
+    "./run-job": "./src/run-job.ts",
+    "./worker": "./src/worker.ts"
+  },
   "scripts": {
     "dev": "tsx watch --env-file-if-exists=../../.env src/index.ts",
     "build": "tsup",
     "start": "node dist/index.js",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
   },
   "dependencies": {
+    "@dagrejs/dagre": "3.1.5",
+    "@mirro/db": "workspace:*",
     "@mirro/shared": "workspace:*",
     "bullmq": "6.9.0",
+    "drizzle-orm": "0.45.4",
     "ioredis": "6.2.0",
+    "pg": "8.23.1",
     "pino": "10.4.0",
     "pino-pretty": "13.2.0",
     "zod": "4.6.7"
   },
   "devDependencies": {
     "tsup": "9.0.0",
-    "tsx": "4.23.16"
+    "tsx": "4.23.16",
+    "vitest": "5.1.2"
   }
 }

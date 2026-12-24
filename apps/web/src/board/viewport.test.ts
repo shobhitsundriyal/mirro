@@ -12,6 +12,7 @@ import {
   paintedBounds,
   paintedContentBounds,
   rotatedBox,
+  viewCentre,
   visibleObjects,
   zoomAbout,
 } from './viewport';
@@ -222,5 +223,12 @@ describe('connector paths', () => {
     expect(paths([connector], resolve).get('c')).toBe(first);
     boxes.b = { x: 200, y: 0, w: 10, h: 10 };
     expect(paths([connector], resolve).get('c')).toEqual([10, 5, 200, 5]);
+  });
+});
+
+describe('viewCentre', () => {
+  it('is the board point in the middle of the screen, panned and zoomed', () => {
+    const view = { x: 100, y: -50, scale: 2 };
+    expect(viewCentre(view, { width: 800, height: 600 })).toEqual({ x: 150, y: 175 });
   });
 });

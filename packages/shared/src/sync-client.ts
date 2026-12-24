@@ -1,16 +1,21 @@
+// For the services. Exposed as `@mirro/shared/sync-client`: the caller of sync's internal endpoints.
+import type { z } from 'zod';
+
+import type { AiJob } from './ai';
+import { errorResponseSchema, type ErrorResponse } from './api';
 import {
+  aiEditResponseSchema,
   applyResponseSchema,
-  errorResponseSchema,
   objectsResponseSchema,
   saveVersionResponseSchema,
+  type AiEditRequest,
+  type AiEditResponse,
   type ApplyRequest,
   type ApplyResponse,
-  type BoardObject,
-  type ErrorResponse,
   type SaveVersionRequest,
   type SaveVersionResponse,
-} from '@mirro/shared';
-import type { z } from 'zod';
+} from './internal';
+import type { BoardObject } from './objects';
 
 export const SYNC_TIMEOUT_MS = 10_000;
 
@@ -19,6 +24,8 @@ export interface SyncClient {
   listObjects(boardId: string): Promise<BoardObject[]>;
   saveVersion(boardId: string, request: SaveVersionRequest): Promise<SaveVersionResponse>;
   commentsChanged(boardId: string, notifyUserIds: string[]): Promise<void>;
+  applyAiEdit(boardId: string, edit: AiEditRequest): Promise<AiEditResponse>;
+  aiJobChanged(boardId: string, job: AiJob): Promise<void>;
   accessChanged(userId: string): Promise<void>;
   closeBoard(boardId: string): Promise<void>;
 }
@@ -94,6 +101,11 @@ export function createSyncClient({ url, secret }: { url: string; secret: string 
       read(saveVersionResponseSchema, call('POST', `${boardPath(boardId)}/versions`, request)),
     commentsChanged: async (boardId, notifyUserIds) => {
       await call('POST', `${boardPath(boardId)}/comments`, { notifyUserIds });
+    },
+    applyAiEdit: (boardId, edit) =>
+      read(aiEditResponseSchema, call('POST', `${boardPath(boardId)}/aiedits`, edit)),
+    aiJobChanged: async (boardId, job) => {
+      await call('POST', `${boardPath(boardId)}/aijobs`, { job });
     },
     accessChanged: async (userId) => {
       await call('POST', '/internal/access-changed', { userId });

@@ -4,8 +4,7 @@
   "private": true,
   "type": "module",
   "exports": {
-    "./app": "./src/app.ts",
-    "./sync-client": "./src/sync-client.ts"
+    "./app": "./src/app.ts"
   },
   "scripts": {
     "dev": "tsx watch --env-file-if-exists=../../.env src/index.ts",
@@ -21,6 +20,7 @@
     "@mirro/db": "workspace:*",
     "@mirro/shared": "workspace:*",
     "@node-rs/argon2": "2.2.2",
+    "bullmq": "6.9.0",
     "drizzle-orm": "0.45.4",
     "fastify": "5.12.10",
     "fastify-type-provider-zod": "7.0.0",

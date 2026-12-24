@@ -7,6 +7,7 @@ import {
   listObjects,
   reorderObjects,
   restoreObjects,
+  undoAiEdit,
   updateObject,
   type BoardObject,
   type CreateObjectInput,
@@ -319,4 +320,9 @@ export function duplicateObjects(
 /** Puts a saved version back as the user's own edit, so it can be undone. False if nothing differed. */
 export function restoreBoard(doc: Y.Doc, objects: readonly BoardObject[]): boolean {
   return restoreObjects(doc, objects, LOCAL_ORIGIN);
+}
+
+/** Takes back an AI edit as the user's own change, so that Ctrl+Z brings it back. */
+export function undoAi(doc: Y.Doc, jobId: string): boolean {
+  return undoAiEdit(doc, jobId, LOCAL_ORIGIN);
 }

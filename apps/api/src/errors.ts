@@ -2,7 +2,7 @@ import { DrizzleQueryError } from 'drizzle-orm';
 import type { FastifyError, FastifyInstance } from 'fastify';
 import { hasZodFastifySchemaValidationErrors } from 'fastify-type-provider-zod';
 import type { ErrorResponse } from '@mirro/shared';
-import { SyncError } from './sync-client.js';
+import { SyncError } from '@mirro/shared/sync-client';
 
 type Issues = ErrorResponse['error']['issues'];
 
@@ -25,13 +25,19 @@ export class HttpError extends Error {
     readonly statusCode: number,
     message: string,
     readonly issues?: Issues,
+    /** When the status alone would give the wrong code. */
+    readonly code?: string,
   ) {
     super(message);
   }
 }
 
-function body(status: number, message: string, issues?: Issues): ErrorResponse {
-  const code = CODES[status] ?? 'error';
+function body(
+  status: number,
+  message: string,
+  issues?: Issues,
+  code = CODES[status] ?? 'error',
+): ErrorResponse {
   return { error: { code, message, ...(issues && { issues }) } };
 }
 
@@ -60,7 +66,8 @@ export function registerErrorHandlers(app: FastifyInstance): void {
     }
 
     if (error instanceof HttpError) {
-      return reply.code(error.statusCode).send(body(error.statusCode, error.message, error.issues));
+      const { statusCode, message, issues, code } = error;
+      return reply.code(statusCode).send(body(statusCode, message, issues, code));
     }
 
     if (error instanceof SyncError) {

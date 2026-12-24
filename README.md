@@ -17,6 +17,8 @@ pnpm dev
 
 `pnpm dev` creates `.env` from `.env.example` if it is missing, starts Postgres and Redis, runs database migrations, then starts every service.
 
+The AI features need a Groq key. Create one at console.groq.com, turn on Zero Data Retention under Data Controls, and put it in `.env` as `GROQ_API_KEY`. Without it everything else works, and AI requests say that the AI is not set up.
+
 ## Services and ports
 
 | Service                               | Package        | Port | Notes                         |
@@ -66,6 +68,8 @@ One Ubuntu server runs everything with Docker Compose, behind Caddy, on one doma
    ```
 
    It pulls, builds, backs up the database if one is running, and waits until the services are healthy. `--no-pull` deploys the checkout as it is.
+
+To turn on the AI features, set `GROQ_API_KEY` in `deploy/.env` before deploying.
 
 ### Backups
 

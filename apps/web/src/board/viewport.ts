@@ -133,6 +133,12 @@ export function visibleArea(view: View, size: Size): Box {
   };
 }
 
+/** The board point in the middle of the screen. */
+export function viewCentre(view: View, size: Size): Point {
+  const { x, y, w, h } = visibleArea(view, size);
+  return { x: x + w / 2, y: y + h / 2 };
+}
+
 /**
  * The area to cull against, with half a screen of margin all round. The last one is returned
  * unchanged while the screen stays inside it, so that most pan steps cost nothing. It is kept

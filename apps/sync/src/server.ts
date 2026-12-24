@@ -2,7 +2,7 @@ import type { Socket } from 'node:net';
 
 import { Server, type Document } from '@hocuspocus/server';
 import { getBoardRole, type Db } from '@mirro/db';
-import { listObjects, type StatelessMessage } from '@mirro/shared';
+import { applyAiEdit, listObjects, type StatelessMessage } from '@mirro/shared';
 import { canEdit, type Role } from '@mirro/shared/roles';
 import { verifyToken } from '@mirro/shared/token';
 import type { Logger } from 'pino';
@@ -248,6 +248,27 @@ export function createSyncServer(options: SyncServerOptions) {
             if (document.name === boardId) connection.sendStateless(comments);
             if (notify.has(userId)) connection.sendStateless(notification);
           }
+        }
+      }),
+
+    applyAiEdit: (boardId, edit) =>
+      tracked(async () => {
+        await requireBoard(boardId);
+        const origin = `ai:${edit.jobId}`;
+        return withDocument(boardId, { origin }, async (document) => {
+          const applied = applyAiEdit(document, edit, { source: 'local', context: { origin } });
+          // Also when nothing changed: an earlier attempt may have applied it and not saved.
+          await save(document);
+          return { applied };
+        });
+      }),
+
+    aiJobChanged: (boardId, job) =>
+      tracked(async () => {
+        const message = JSON.stringify({ type: 'ai-job', job } satisfies StatelessMessage);
+        for (const connection of hocuspocus.documents.get(boardId)?.getConnections() ?? []) {
+          const { role } = connection.context as ConnectionContext;
+          if (canEdit(role)) connection.sendStateless(message);
         }
       }),
 

@@ -3,7 +3,7 @@ import { sql } from 'drizzle-orm';
 import type { FastifyRequest } from 'fastify';
 import { safeError } from '../errors.js';
 import type { Auth } from '../plugins/auth.js';
-import type { SyncClient } from '../sync-client.js';
+import type { SyncClient } from '@mirro/shared/sync-client';
 
 export interface RouteContext {
   db: Db;

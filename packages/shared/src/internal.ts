@@ -1,6 +1,7 @@
 // Browser-safe. The RPC contract between the API/worker and the sync service.
 import { z } from 'zod';
 
+import { aiEditSchema, aiJobSchema } from './ai';
 import { versionLabelSchema } from './api';
 import { boardObjectSchema, createObjectInputSchema, updateObjectInputSchema } from './objects';
 import { roleSchema } from './roles';
@@ -66,11 +67,45 @@ export const commentsChangedRequestSchema = z.object({
 });
 export type CommentsChangedRequest = z.infer<typeof commentsChangedRequestSchema>;
 
+/**
+ * One AI result, applied in one transaction together with its undo record. An AI edit can only add
+ * objects and move existing ones. A moved object that no longer exists is skipped.
+ */
+export const aiEditRequestSchema = z.object({
+  jobId: z.uuid(),
+  kind: aiEditSchema.shape.kind,
+  requestedBy: aiEditSchema.shape.requestedBy,
+  create: z
+    .array(z.object({ id: z.string().min(1).max(128), object: createObjectInputSchema }))
+    .max(500),
+  move: z
+    .array(
+      z.object({
+        id: z.string().min(1),
+        x: z.number(),
+        y: z.number(),
+        parentId: z.string().min(1).nullable(),
+      }),
+    )
+    .max(500),
+});
+export type AiEditRequest = z.infer<typeof aiEditRequestSchema>;
+
+/** `applied: false` means this job was applied before, so nothing was changed now. */
+export const aiEditResponseSchema = z.object({ applied: z.boolean() });
+export type AiEditResponse = z.infer<typeof aiEditResponseSchema>;
+
+/** Passed on to every open connection that may edit the board. */
+export const aiJobChangedRequestSchema = z.object({ job: aiJobSchema });
+export type AiJobChangedRequest = z.infer<typeof aiJobChangedRequestSchema>;
+
 /** Messages sent from sync to the browser over the socket. */
 export const statelessMessageSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('role'), role: roleSchema }),
   // These two only say that something changed: the client refetches over REST.
   z.object({ type: z.literal('comments') }),
   z.object({ type: z.literal('notification') }),
+  // Progress of an AI job on this board. Sent to editors and owners only.
+  z.object({ type: z.literal('ai-job'), job: aiJobSchema }),
 ]);
 export type StatelessMessage = z.infer<typeof statelessMessageSchema>;

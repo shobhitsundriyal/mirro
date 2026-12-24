@@ -14,7 +14,7 @@ import type { FastifyPluginAsyncZod, ZodTypeProvider } from 'fastify-type-provid
 import { z } from 'zod';
 import { HttpError } from '../errors.js';
 import { idParamsSchema } from '../plugins/auth.js';
-import { SyncError } from '../sync-client.js';
+import { SyncError } from '@mirro/shared/sync-client';
 import type { RouteContext } from './context.js';
 
 /** Not an argon2 hash, so no password can ever match it. */

@@ -133,7 +133,16 @@ services:
     environment:
       LOG_LEVEL: ${LOG_LEVEL:-info}
       REDIS_URL: redis://redis:6379
+      DATABASE_URL: postgres://mirro:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in deploy/.env}@postgres:5432/mirro
+      INTERNAL_SECRET: ${INTERNAL_SECRET:?set INTERNAL_SECRET in deploy/.env}
+      SYNC_INTERNAL_URL: http://sync:4001
+      # Empty is fine: AI requests then answer that the AI is not set up.
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+      AI_MODEL: ${AI_MODEL:-}
+      AI_BACKUP_MODEL: ${AI_BACKUP_MODEL:-}
     depends_on:
+      migrate:
+        condition: service_completed_successfully
       redis:
         condition: service_healthy
     restart: unless-stopped

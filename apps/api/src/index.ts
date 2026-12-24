@@ -1,16 +1,19 @@
 import { createDb, pingDb } from '@mirro/db';
 import { Redis } from 'ioredis';
+import { createAiQueue } from './ai-queue.js';
 import { buildApp } from './app.js';
 import { env } from './env.js';
-import { createSyncClient } from './sync-client.js';
+import { createSyncClient } from '@mirro/shared/sync-client';
 
 const isDev = env.NODE_ENV === 'development';
 
 const { db, pool } = createDb(env.DATABASE_URL);
 const redis = new Redis(env.REDIS_URL);
+const aiQueue = createAiQueue(redis, (err) => app.log.error({ err }, 'AI queue error'));
 
 const app = buildApp({
   db,
+  aiQueue,
   jwtSecret: env.JWT_SECRET,
   sync: createSyncClient({ url: env.SYNC_INTERNAL_URL, secret: env.INTERNAL_SECRET }),
   evalHooks: env.EVAL_HOOKS,
@@ -35,6 +38,7 @@ async function shutdown(signal: NodeJS.Signals): Promise<void> {
   app.log.info({ signal }, 'shutting down');
   try {
     await app.close();
+    await aiQueue.close();
     redis.disconnect();
     await pool.end();
     process.exit(0);

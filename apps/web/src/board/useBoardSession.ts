@@ -1,7 +1,7 @@
 // One board, as this browser sees it: a Y.Doc synced over Hocuspocus, cached in IndexedDB for
 // offline use, with awareness (presence) and a per-user undo stack.
 import { HocuspocusProvider } from '@hocuspocus/provider';
-import { getObjectsMap, statelessMessageSchema, type BoardObject, type Role } from '@mirro/shared';
+import { getAiEditsMap, getObjectsMap, type BoardObject, type Role } from '@mirro/shared';
 import { useEffect, useRef, useState } from 'react';
 import { Awareness } from 'y-protocols/awareness';
 import { IndexeddbPersistence } from 'y-indexeddb';
@@ -9,9 +9,11 @@ import * as Y from 'yjs';
 
 import { env } from '../env';
 import { emitLive } from '../live';
+import { AiUndo } from './ai-undo';
 import { deleteLocalCopy, localCopyName } from './local-copy';
 import { createObjectStore } from './object-store';
 import { LOCAL_ORIGIN } from './ops';
+import { parseStateless } from './stateless';
 
 export type ConnectionStatus = 'connecting' | 'online' | 'offline' | 'denied';
 
@@ -26,6 +28,8 @@ export interface BoardSession {
   provider: HocuspocusProvider;
   awareness: Awareness;
   undoManager: Y.UndoManager;
+  /** Ctrl+Z and redo go through this, so that the user's own AI edits are in the order. */
+  aiUndo: AiUndo;
   user: LocalUser;
 }
 
@@ -45,17 +49,6 @@ export function colorFor(userId: string): string {
   let hash = 0;
   for (const char of userId) hash = (hash * 31 + char.charCodeAt(0)) >>> 0;
   return PALETTE[hash % PALETTE.length] ?? PALETTE[0]!;
-}
-
-function parseStateless(payload: string) {
-  let json: unknown;
-  try {
-    json = JSON.parse(payload);
-  } catch {
-    return null;
-  }
-  const parsed = statelessMessageSchema.safeParse(json);
-  return parsed.success ? parsed.data : null;
 }
 
 export interface UseBoardSession {
@@ -110,10 +103,12 @@ export function useBoardSession(
       const persistence = new IndexeddbPersistence(dbName, doc);
 
       // Tracks the user's edits only. Remote updates arrive under the provider's own origin.
-      const undoManager = new Y.UndoManager(objectsMap, {
+      // The AI records are in scope so that undoing an AI edit by hand can itself be undone.
+      const undoManager = new Y.UndoManager([objectsMap, getAiEditsMap(doc)], {
         trackedOrigins: new Set([LOCAL_ORIGIN]),
         captureTimeout: 500,
       });
+      const aiUndo = new AiUndo(doc, undoManager, user.id);
 
       let frame = 0;
       const refresh = () => {
@@ -137,6 +132,7 @@ export function useBoardSession(
         token,
         document: doc,
         awareness,
+        onSynced: () => aiUndo.start(),
         onStatus: ({ status: connection }) => {
           if (disposed) return;
           setStatus((current) => {
@@ -166,6 +162,9 @@ export function useBoardSession(
           if (!message || disposed) return;
           if (message.type === 'comments') return emitLive({ type: 'comments', boardId });
           if (message.type === 'notification') return emitLive({ type: 'notification' });
+          if (message.type === 'ai-job') {
+            return emitLive({ type: 'ai-job', boardId, job: message.job });
+          }
           resetLocal.current = true;
           setRole(message.role);
           setGeneration((value) => value + 1);
@@ -220,13 +219,14 @@ export function useBoardSession(
       window.addEventListener('offline', goOffline);
       window.addEventListener('online', goOnline);
 
-      setSession({ doc, provider, awareness, undoManager, user: localUser });
+      setSession({ doc, provider, awareness, undoManager, aiUndo, user: localUser });
       schedule();
 
       dispose = async () => {
         window.clearTimeout(resetTimer);
         window.removeEventListener('offline', goOffline);
         window.removeEventListener('online', goOnline);
+        aiUndo.destroy();
         undoManager.destroy();
         store.destroy();
         if (frame) cancelAnimationFrame(frame);

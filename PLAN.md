@@ -18,7 +18,7 @@ Goal: get every mandatory item (M1–M6) solid, then G1/G2, then all the bonus i
 | Login | Our own email + password with JWTs. No Auth.js or Clerk | ✅ |
 | Queue / worker | BullMQ on Redis | ✅ |
 | Validation | Zod for all schema validation, always `safeParse`, never `parse` (see Coding conventions) | ✅ |
-| LLM provider | **TODO: decide at the start of Stage 4** (the worker hides it behind an `LLMProvider` interface) | ⏳ |
+| LLM provider | Groq's free plan: `openai/gpt-oss-120b`, with `openai/gpt-oss-20b` as backup. Behind an `LLMProvider` interface, model names are settings | ✅ |
 | Deployment | One Hostinger KVM 2 VPS (2 vCPU, 8 GB). Docker Compose behind Caddy, on one domain (see section 14) | ✅ |
 
 ### Why this stack
@@ -46,7 +46,7 @@ Goal: get every mandatory item (M1–M6) solid, then G1/G2, then all the bonus i
                   │ enqueue │                                 │                              │
                   │         └─────────────────────────────────┼──────────────────────────────┘
               ┌───▼─────────────┐                  ┌──────────▼───────────┐
-              │  Postgres       │ ◀────────────────│  apps/worker (AI)    │── LLM provider (TBD)
+              │  Postgres       │ ◀────────────────│  apps/worker (AI)    │── LLM provider (Groq)
               │ users, boards,  │                  │  BullMQ consumer     │
               │ snapshots, ...  │                  │  applies result via  │
               └─────────────────┘                  │  sync internal RPC   │
@@ -222,14 +222,14 @@ All shapes are our own React components on top of Konva primitives. The object `
 
 ---
 
-## 8. AI facilitator (M6), LLM provider TBD
+## 8. AI facilitator (M6)
 
 The flow is the same for all features:
 1. The client calls `POST /api/boards/:id/ai/{cluster|diagram|summary|critique}`. The server creates an `ai_jobs` row and a BullMQ job.
-2. The worker reports progress through `job.updateProgress`, and the API pushes it to the board as a stateless message. A progress chip shows on the canvas.
-3. The worker calls the LLM with **structured output (JSON schema)** and validates the result with Zod `safeParse`. An invalid result is retried once, then the job is marked failed with a clear error.
+2. The worker writes progress to the `ai_jobs` row, and sync passes it to the board's editors as a stateless message. A progress chip shows on the canvas.
+3. The worker calls the LLM with **structured output (JSON schema)** and validates the result with Zod `safeParse`. An invalid or failed result is tried once more on the backup model, then the job is marked failed with a clear error. Limits: 100 notes per request, 10 requests per person a day, one at a time. The provider's own limits make a job wait, not fail.
 4. We compute the layout ourselves, not the LLM. Clustering uses a grid of frames, and diagrams use **dagre** for layered layout. Coordinates are reliable this way.
-5. The result is applied through sync `/internal/apply` in **one Yjs transaction**, with origin `ai:<jobId>`.
+5. The result is applied through sync's `/internal/boards/:id/aiedits` in **one Yjs transaction**, with origin `ai:<jobId>`. Sync refuses a job it has applied before.
 
 | Feature | Output on canvas |
 |---|---|
@@ -239,8 +239,8 @@ The flow is the same for all features:
 | Bonus: Critique | Comments pinned on the relevant objects, authored by "Mirro AI" |
 
 ### How the AI edit stays undoable for everyone (walkthrough answer)
-- Before applying, the worker records the **inverse** in `doc.getMap('aiEdits')[jobId]`: the objects it created, plus the previous x, y and parentId of objects it moved. That record syncs with the doc.
-- Every editor sees an **"AI: Clustered 24 notes · Undo"** entry in the AI history panel. Undo applies the inverse as a normal CRDT transaction and marks `undone: true`. Then everyone sees the undo, and redo works the same way.
+- In the same transaction as the edit, sync records the **inverse** in `doc.getMap('aiEdits')[jobId]`: the objects it created, plus the previous x, y and parentId of objects it moved. That record syncs with the doc.
+- Every editor sees an **"AI: Clustered 24 notes · Undo"** entry in the AI history panel. Undo applies the inverse as a normal CRDT transaction and marks `undone: true`. Then everyone sees the undo. Whoever undid it can bring it back with their own undo or redo keys.
 - For the person who asked for it, Ctrl+Z also undoes the AI edit. The client keeps a combined undo stack ordered by time: `Y.UndoManager` items plus AI items.
 - If someone edited an AI-created object afterwards, undo still removes or restores only the fields the AI touched. Later edits by people are kept.
 
@@ -292,7 +292,7 @@ Enabled only when `EVAL_HOOKS=1`.
 | **S2.5** | First deploy | Set up the Hostinger VPS, deploy every service with Docker Compose, check that WebSockets work in production | The public URL works in 2 browsers. Deploying early avoids last-minute surprises |
 | **S3** | History, performance, comments (M4, M5, G2) | Compaction, version history and restore, 2k-object performance (culling, layers), comments, mentions, notifications | A 2k board loads in under 2s and pans smoothly. Restore syncs live. A mention creates a notification |
 | **S3.5** | New look | Split sign-in page with an illustration, boards page with a workspace sidebar and cards, and the canvas in the same colours, all in light and dark | Every current feature still works in both themes and at phone width |
-| **S4** | AI facilitator (M6) | **Pick the LLM.** BullMQ worker with progress: cluster, text→diagram, summary. AI edit history and undo for everyone | All 3 features land as CRDT edits, are seen by every browser, and can be undone by any editor |
+| **S4** | AI facilitator (M6) | BullMQ worker with progress: cluster, text→diagram, summary. AI edit history and undo for everyone | All 3 features land as CRDT edits, are seen by every browser, and can be undone by any editor |
 | **S5** | Production hardening | Playwright E2E (multi-browser, offline, AI), load test on the eval hooks, README and ARCHITECTURE.md, CI, redeploy | **Must be done by Dec 25.** Production passes the E2E suite. The repo is public |
 | **S6** | Extras (each item is optional and can be deployed on its own) | G1 export (PNG/SVG/PDF) and templates → Redis 2-instance sync → AI critique → voice → stickies | Each item is merged only when working in production. A half-done item is never shipped |
 
@@ -304,7 +304,8 @@ Enabled only when `EVAL_HOOKS=1`.
 ---
 
 ## 13. Open TODOs
-- [ ] Choose the LLM provider and model for the AI worker (start of S4)
+- [x] Choose the LLM provider and model for the AI worker: Groq's free plan (see section 1)
+- [ ] Before deploying S4: add `GROQ_API_KEY` to `deploy/.env` on the server
 - [x] Choose the deployment host (S2.5): one Hostinger KVM 2 VPS
 - [x] Create the public GitHub repo (https://github.com/shobhitsundriyal/mirro)
 - [x] S2: when sync sends a `{type:'role'}` message, the web client must drop its local doc and resync. Otherwise edits made while read-only stay stuck, or get uploaded after a promotion

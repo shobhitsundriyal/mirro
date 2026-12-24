@@ -6,12 +6,14 @@ import Konva from 'konva';
 import {
   useCallback,
   useEffect,
+  useImperativeHandle,
   useLayoutEffect,
   useMemo,
   useRef,
   useState,
   type CSSProperties,
   type Dispatch,
+  type Ref,
   type SetStateAction,
 } from 'react';
 import {
@@ -73,6 +75,7 @@ import {
   dotGrid,
   fitView,
   paintedContentBounds,
+  viewCentre,
   visibleObjects,
   zoomAbout,
   type View,
@@ -129,6 +132,8 @@ const MAX_ZOOM = 4;
 const CURSOR_INTERVAL_MS = 50; // at most 20 a second
 const ZOOM_STEP = 1.25;
 const FIT_PADDING = 48;
+/** What the notices at the top and the tools at the bottom cover, beyond the padding. */
+const COVERED = { top: 120, bottom: 70 };
 /** How long after the last pan or wheel step the objects catch the pointer again. */
 const GESTURE_END_MS = 150;
 /** The canvas width from which the zoom buttons fit beside the toolbar. */
@@ -172,7 +177,14 @@ interface FramePress {
   event: PointerEvent;
 }
 
+/** What the page may ask of the canvas, which alone holds the view. */
+export interface CanvasHandle {
+  /** The board point in the middle of what is on screen. */
+  viewCentre: () => Point | null;
+}
+
 export interface CanvasProps {
+  handleRef: Ref<CanvasHandle>;
   session: BoardSession;
   objects: BoardObject[];
   peers: Peer[];
@@ -193,6 +205,8 @@ export interface CanvasProps {
   selectedThreadId: string | null;
   /** Changes when the selected thread is asked for again, to bring it into view once more. */
   revealKey: number;
+  /** Objects to bring into view, once for each new key. */
+  focus: { ids: string[]; key: number } | null;
   onDraft: (draft: CommentDraft) => void;
   onPinClick: (id: string) => void;
 }
@@ -217,6 +231,8 @@ export function Canvas(props: CanvasProps) {
     pins,
     selectedThreadId,
     revealKey,
+    focus,
+    handleRef,
     onDraft,
     onPinClick,
   } = props;
@@ -254,6 +270,7 @@ export function Canvas(props: CanvasProps) {
   const gestureTimer = useRef(0);
   const pinsRef = useRef<HTMLDivElement>(null);
   const commentPress = useRef<CommentPress | null>(null);
+  const focused = useRef(0);
   /** The selection already brought into view. */
   const revealed = useRef<string | null>(null);
 
@@ -1015,6 +1032,38 @@ export function Canvas(props: CanvasProps) {
     const limits = { min: MIN_ZOOM, max: MAX_ZOOM, padding: FIT_PADDING };
     setView(fitView(content, sizeRef.current, limits));
   }
+
+  useImperativeHandle(
+    handleRef,
+    () => ({
+      viewCentre: () => {
+        const stage = stageRef.current;
+        if (!stage) return null;
+        const view = { x: stage.x(), y: stage.y(), scale: stage.scaleX() };
+        return viewCentre(view, sizeRef.current);
+      },
+    }),
+    [],
+  );
+
+  useEffect(() => {
+    const container = containerRef.current;
+    if (!focus || focused.current === focus.key || !container || size.width === 0) return;
+    focused.current = focus.key;
+    const ids = new Set(focus.ids);
+    const content = contentBounds(
+      objects.filter((object) => ids.has(object.id)),
+      connectorShapes,
+    );
+    if (!content) return;
+    // Measured now, as in bringIntoView. Never closer than 100%.
+    const seen = {
+      width: container.clientWidth,
+      height: container.clientHeight - COVERED.top - COVERED.bottom,
+    };
+    const view = fitView(content, seen, { min: MIN_ZOOM, max: 1, padding: FIT_PADDING });
+    setView({ ...view, y: view.y + COVERED.top });
+  }, [focus, size, objects, connectorShapes, setView]);
 
   // Shift+1 fits the board on screen.
   useEffect(() => {

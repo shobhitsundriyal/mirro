@@ -7,6 +7,7 @@
     ".": "./src/index.ts",
     "./env": "./src/env.ts",
     "./roles": "./src/roles.ts",
+    "./sync-client": "./src/sync-client.ts",
     "./token": "./src/token.ts"
   },
   "scripts": {

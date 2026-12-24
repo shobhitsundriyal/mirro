@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { createSyncClient } from './sync-client.js';
+import { createSyncClient } from './sync-client';
 
 const client = createSyncClient({ url: 'http://sync.test/', secret: 'internal-secret' });
 

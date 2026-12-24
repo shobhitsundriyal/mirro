@@ -14,6 +14,8 @@ const service = {
   objects: vi.fn<InternalService['objects']>(),
   saveVersion: vi.fn<InternalService['saveVersion']>(),
   commentsChanged: vi.fn<InternalService['commentsChanged']>(),
+  applyAiEdit: vi.fn<InternalService['applyAiEdit']>(),
+  aiJobChanged: vi.fn<InternalService['aiJobChanged']>(),
   accessChanged: vi.fn<InternalService['accessChanged']>(),
   closeBoard: vi.fn<InternalService['closeBoard']>(),
 };
@@ -73,6 +75,25 @@ describe('internal API', () => {
     expect((await call(`/boards/${boardId}/comments`, comments)).status).toBe(204);
     expect(service.commentsChanged).toHaveBeenCalledWith(boardId, [boardId]);
     expect((await call(`/boards/${boardId}/comments`, '{}')).status).toBe(400);
+    service.applyAiEdit.mockResolvedValue({ applied: true });
+    const edit = { jobId: boardId, kind: 'cluster', requestedBy: null, create: [], move: [] };
+    const edited = await call(`/boards/${boardId}/aiedits`, JSON.stringify(edit));
+    expect(edited.status).toBe(200);
+    expect(await edited.json()).toEqual({ applied: true });
+    expect(service.applyAiEdit).toHaveBeenCalledWith(boardId, edit);
+    expect((await call(`/boards/${boardId}/aiedits`, '{}')).status).toBe(400);
+    const job = {
+      id: boardId,
+      kind: 'summary',
+      status: 'running',
+      progress: 50,
+      error: null,
+      requestedBy: null,
+      createdAt: '2026-01-01T00:00:00.000Z',
+    };
+    expect((await call(`/boards/${boardId}/aijobs`, JSON.stringify({ job }))).status).toBe(204);
+    expect(service.aiJobChanged).toHaveBeenCalledWith(boardId, job);
+    expect((await call(`/boards/${boardId}/aijobs`, '{}')).status).toBe(400);
     expect((await call(`/boards/${boardId}/close`, '')).status).toBe(204);
     const changed = await call('/access-changed', JSON.stringify({ userId: boardId }));
     expect(changed.status).toBe(204);

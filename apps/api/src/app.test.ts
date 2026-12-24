@@ -1,7 +1,7 @@
 import type { Db } from '@mirro/db';
 import { afterEach, describe, expect, it } from 'vitest';
 import { buildApp, type HealthChecks } from './app.js';
-import type { SyncClient } from './sync-client.js';
+import type { SyncClient } from '@mirro/shared/sync-client';
 
 const apps: ReturnType<typeof buildApp>[] = [];
 
@@ -12,6 +12,7 @@ function makeApp(checks: HealthChecks) {
     db: {} as Db,
     jwtSecret: 'test-secret-test-secret-test-secret',
     sync: {} as SyncClient,
+    aiQueue: { add: async () => {} },
     evalHooks: false,
   });
   apps.push(app);

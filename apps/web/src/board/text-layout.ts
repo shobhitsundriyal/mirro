@@ -102,9 +102,11 @@ export function textLayout(
     case 'frame':
       return { ...label(0, -24, w, 16, palette.frameTitle), align: 'left', bold: true };
     case 'connector': {
-      // Halfway between the two ends.
-      const midX = ((connectorPoints[0] ?? 0) + (connectorPoints.at(-2) ?? 0)) / 2;
-      const midY = ((connectorPoints[1] ?? 0) + (connectorPoints.at(-1) ?? 0)) / 2;
+      // On the line: halfway along its middle segment.
+      const start = Math.max(0, 2 * (Math.floor(connectorPoints.length / 4) - 1));
+      const [x1 = 0, y1 = 0, x2 = 0, y2 = 0] = connectorPoints.slice(start, start + 4);
+      const midX = (x1 + x2) / 2;
+      const midY = (y1 + y2) / 2;
       return label(midX - 70, midY - 9, 140, 14, palette.ink);
     }
     case 'draw':

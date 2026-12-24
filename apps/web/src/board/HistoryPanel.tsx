@@ -225,7 +225,7 @@ export function RestoreNotice({ notice, onDismiss }: { notice: Notice; onDismiss
   }, [undoManager, item, onDismiss]);
 
   return (
-    <div style={noticeStyle}>
+    <div style={ui.notice}>
       <span role="status">
         {item ? 'Version restored' : 'The board already matches this version'}
       </span>
@@ -288,22 +288,4 @@ const bannerStyle: CSSProperties = {
   fontSize: 14,
   background: 'var(--warning-bg)',
   color: 'var(--warning-text)',
-};
-
-const noticeStyle: CSSProperties = {
-  position: 'absolute',
-  left: '50%',
-  top: 16,
-  transform: 'translateX(-50%)',
-  width: 'max-content',
-  maxWidth: 'calc(100% - 32px)',
-  display: 'flex',
-  flexWrap: 'wrap',
-  alignItems: 'center',
-  gap: 10,
-  padding: '8px 12px',
-  fontSize: 14,
-  background: 'var(--surface)',
-  borderRadius: 10,
-  boxShadow: 'var(--shadow-float)',
 };

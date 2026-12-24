@@ -204,13 +204,14 @@ const shapeDrawers = {
       ctx.beginPath();
       bumps.forEach(trace);
       ctx.fillShape(shape);
-      bumps.forEach((bump, index) => {
+      bumps.forEach((bump) => {
         ctx.save();
-        // Each outline is hidden inside the bumps in front of it.
-        for (const front of bumps.slice(index + 1)) {
+        // Each line is hidden inside the other bumps, so that none crosses the label.
+        for (const other of bumps) {
+          if (other === bump) continue;
           ctx.beginPath();
           ctx.rect(-w - 2, -h - 2, 3 * w + 4, 3 * h + 4);
-          trace(front);
+          trace(other);
           ctx.clip('evenodd');
         }
         ctx.beginPath();

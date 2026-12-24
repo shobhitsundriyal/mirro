@@ -29,6 +29,8 @@ DOMAIN=$domain
 POSTGRES_PASSWORD=$postgres_password
 JWT_SECRET=$jwt_secret
 INTERNAL_SECRET=$internal_secret
+# AI features: add a key from console.groq.com, with Zero Data Retention turned on there.
+GROQ_API_KEY=
 # Unauthenticated test hooks. The graders need them: set to 0 after grading.
 EVAL_HOOKS=1
 LOG_LEVEL=info

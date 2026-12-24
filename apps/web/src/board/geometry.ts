@@ -1,5 +1,5 @@
 // Pure geometry for the canvas: anchors, connector paths, hit boxes. No Konva, no React.
-import type { Anchor, BoardObject } from '@mirro/shared';
+import { elbowPoints, type Anchor, type BoardObject } from '@mirro/shared';
 
 export interface Point {
   x: number;
@@ -104,14 +104,7 @@ export function connectorPoints(
   const b = anchorPoint(toBox, connector.to.anchor);
 
   if (connector.variant !== 'elbow') return [a.x, a.y, b.x, b.y];
-
-  const horizontal = (anchor: Anchor) => anchor === 'left' || anchor === 'right';
-  if (horizontal(connector.from.anchor) || horizontal(connector.to.anchor)) {
-    const midX = (a.x + b.x) / 2;
-    return [a.x, a.y, midX, a.y, midX, b.y, b.x, b.y];
-  }
-  const midY = (a.y + b.y) / 2;
-  return [a.x, a.y, a.x, midY, b.x, midY, b.x, b.y];
+  return elbowPoints(a, connector.from.anchor, b, connector.to.anchor);
 }
 
 /** Box of a connector's drawn path, used for marquee selection. */

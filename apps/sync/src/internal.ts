@@ -4,10 +4,15 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 
 import {
   accessChangedRequestSchema,
+  aiEditRequestSchema,
+  aiJobChangedRequestSchema,
   applyRequestSchema,
   commentsChangedRequestSchema,
   InvalidObjectError,
   saveVersionRequestSchema,
+  type AiEditRequest,
+  type AiEditResponse,
+  type AiJob,
   type ApplyRequest,
   type ApplyResponse,
   type BoardObject,
@@ -40,6 +45,8 @@ export interface InternalService {
   objects(boardId: string): Promise<BoardObject[]>;
   saveVersion(boardId: string, request: SaveVersionRequest): Promise<SaveVersionResponse>;
   commentsChanged(boardId: string, notifyUserIds: string[]): Promise<void>;
+  applyAiEdit(boardId: string, edit: AiEditRequest): Promise<AiEditResponse>;
+  aiJobChanged(boardId: string, job: AiJob): Promise<void>;
   accessChanged(userId: string): Promise<void>;
   closeBoard(boardId: string): Promise<void>;
 }
@@ -116,9 +123,16 @@ export function createInternalHandler(options: {
 
     const [, rawId, action] = /^\/internal\/boards\/([^/]+)\/([a-z]+)$/.exec(path) ?? [];
     const route = `${req.method} ${action}`;
-    if (
-      !['POST apply', 'GET objects', 'POST versions', 'POST comments', 'POST close'].includes(route)
-    ) {
+    const routes = [
+      'POST apply',
+      'GET objects',
+      'POST versions',
+      'POST comments',
+      'POST aiedits',
+      'POST aijobs',
+      'POST close',
+    ];
+    if (!routes.includes(route)) {
       throw new HttpError(404, 'not_found', 'Not found');
     }
     // Lower case, because the id is also the name of the in-memory document.
@@ -139,6 +153,15 @@ export function createInternalHandler(options: {
     if (route === 'POST comments') {
       const { notifyUserIds } = await readJson(req, commentsChangedRequestSchema);
       await service.commentsChanged(id.data, notifyUserIds);
+      return send(res, 204);
+    }
+    if (route === 'POST aiedits') {
+      const body = await readJson(req, aiEditRequestSchema);
+      return send(res, 200, await service.applyAiEdit(id.data, body));
+    }
+    if (route === 'POST aijobs') {
+      const { job } = await readJson(req, aiJobChangedRequestSchema);
+      await service.aiJobChanged(id.data, job);
       return send(res, 204);
     }
     await service.closeBoard(id.data);

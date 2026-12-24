@@ -197,7 +197,7 @@ export function listObjects(doc: Y.Doc): BoardObject[] {
 export type ReorderDirection = 'front' | 'forward' | 'backward' | 'back';
 
 /** The area an object covers, or null for a connector, whose path is not stored. */
-function boundsOf({ type, x, y, w, h, rotation }: BoardObject) {
+export function boundsOf({ type, x, y, w, h, rotation }: BoardObject) {
   if (type === 'connector') return null;
   const angle = (rotation * Math.PI) / 180;
   const cos = Math.cos(angle);

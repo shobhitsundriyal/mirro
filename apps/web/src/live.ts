@@ -1,5 +1,11 @@
 // "Something changed, fetch it again" signals, from the socket to whoever shows that data.
-export type LiveEvent = { type: 'comments'; boardId: string } | { type: 'notification' };
+import type { AiJob } from '@mirro/shared';
+
+export type LiveEvent =
+  | { type: 'comments'; boardId: string }
+  | { type: 'notification' }
+  // The one that carries its news, so that progress needs no fetch.
+  | { type: 'ai-job'; boardId: string; job: AiJob };
 
 type Listener = (event: LiveEvent) => void;
 

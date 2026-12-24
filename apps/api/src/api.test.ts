@@ -2,7 +2,7 @@ import { getBoardAccess, type Db } from '@mirro/db';
 import { signToken } from '@mirro/shared/token';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { buildApp, redactUrl, type AppDeps } from './app.js';
-import { SyncError, type SyncClient } from './sync-client.js';
+import { SyncError, type SyncClient } from '@mirro/shared/sync-client';
 
 vi.mock('@mirro/db', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@mirro/db')>()),
@@ -23,6 +23,7 @@ function makeApp(overrides: Partial<AppDeps> = {}) {
     db: {} as Db,
     jwtSecret: SECRET,
     sync: {} as SyncClient,
+    aiQueue: { add: async () => {} },
     evalHooks: true,
     ...overrides,
   });

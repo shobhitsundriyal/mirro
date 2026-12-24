@@ -1,32 +1,32 @@
-import { Worker, type Job } from 'bullmq';
+import { createDb } from '@mirro/db';
+import { createSyncClient } from '@mirro/shared/sync-client';
 import { Redis } from 'ioredis';
 import pino from 'pino';
 import { env } from './env.js';
+import { createGroqProvider } from './groq.js';
+import { createAiWorker } from './worker.js';
 
 const logger = pino({
   level: env.LOG_LEVEL,
   ...(env.NODE_ENV === 'development' ? { transport: { target: 'pino-pretty' } } : {}),
 });
 
+const { db, pool } = createDb(env.DATABASE_URL);
+
 // BullMQ needs maxRetriesPerRequest: null on its blocking connection.
 const connection = new Redis(env.REDIS_URL, { maxRetriesPerRequest: null });
 connection.on('error', (err: Error) => logger.error({ err }, 'redis connection error'));
 
-const worker = new Worker(
-  'ai',
-  async (job: Job) => {
-    throw new Error(
-      `No AI job kinds are implemented yet (received "${job.name}"). They arrive in S4.`,
-    );
-  },
-  { connection },
-);
+if (!env.GROQ_API_KEY) logger.warn({}, 'GROQ_API_KEY is not set, so AI requests will fail');
 
-worker.on('ready', () => logger.info({ queue: 'ai' }, 'worker ready'));
-worker.on('failed', (job, err) =>
-  logger.error({ jobId: job?.id, jobName: job?.name, err }, 'job failed'),
-);
-worker.on('error', (err) => logger.error({ err }, 'worker error'));
+const worker = createAiWorker({
+  connection,
+  db,
+  sync: createSyncClient({ url: env.SYNC_INTERNAL_URL, secret: env.INTERNAL_SECRET }),
+  provider: createGroqProvider({ apiKey: env.GROQ_API_KEY, baseUrl: env.GROQ_BASE_URL, logger }),
+  models: { main: env.AI_MODEL, backup: env.AI_BACKUP_MODEL },
+  logger,
+});
 
 let shuttingDown = false;
 
@@ -37,6 +37,7 @@ async function shutdown(signal: NodeJS.Signals): Promise<void> {
   try {
     await worker.close();
     connection.disconnect();
+    await pool.end();
     process.exit(0);
   } catch (err) {
     logger.error({ err }, 'shutdown failed');

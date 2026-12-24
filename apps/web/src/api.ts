@@ -1,5 +1,6 @@
 // The REST client. Every response is checked with Zod safeParse before the UI uses it.
 import {
+  aiJobSchema,
   authResponseSchema,
   boardSchema,
   commentSchema,
@@ -11,6 +12,9 @@ import {
   versionSchema,
   workspaceSchema,
   type AddMemberBody,
+  type AiDiagramBody,
+  type AiJob,
+  type AiJobsResponse,
   type AuthResponse,
   type Board,
   type Comment,
@@ -33,6 +37,7 @@ import {
 } from '@mirro/shared';
 import { z } from 'zod';
 
+import { jobListSchema } from './board/ai-jobs';
 import { env } from './env';
 import { clearSession, getToken } from './session';
 
@@ -171,6 +176,18 @@ export const api = {
 
   versionObjects: (boardId: string, versionId: string): Promise<ObjectsResponse> =>
     request(objectsResponseSchema, `/boards/${boardId}/versions/${versionId}/objects`),
+
+  groupNotes: (boardId: string, objectIds: string[]): Promise<AiJob> =>
+    request(aiJobSchema, `/boards/${boardId}/ai/cluster`, { method: 'POST', body: { objectIds } }),
+
+  makeDiagram: (boardId: string, body: AiDiagramBody): Promise<AiJob> =>
+    request(aiJobSchema, `/boards/${boardId}/ai/diagram`, { method: 'POST', body }),
+
+  summarise: (boardId: string, objectIds: string[]): Promise<AiJob> =>
+    request(aiJobSchema, `/boards/${boardId}/ai/summary`, { method: 'POST', body: { objectIds } }),
+
+  aiJobs: (boardId: string): Promise<AiJobsResponse> =>
+    request(jobListSchema, `/boards/${boardId}/ai/jobs`),
 
   comments: (boardId: string): Promise<Comment[]> =>
     request(z.array(commentSchema), `/boards/${boardId}/comments`),

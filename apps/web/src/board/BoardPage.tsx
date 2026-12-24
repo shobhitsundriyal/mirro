@@ -21,7 +21,9 @@ import { navigate, Redirect } from '../router';
 import { getSession } from '../session';
 import { ThemeToggle } from '../ThemeToggle';
 import { ui } from '../ui';
-import { Canvas, type Pen, type Pending, type Tool } from './Canvas';
+import { AiNotices } from './AiNotices';
+import { AiPanel } from './AiPanel';
+import { Canvas, type CanvasHandle, type Pen, type Pending, type Tool } from './Canvas';
 import { CommentsPanel } from './CommentsPanel';
 import { centreOf } from './geometry';
 import { HistoryPanel, PreviewBanner, RestoreNotice } from './HistoryPanel';
@@ -35,6 +37,7 @@ import {
   removeObjects,
   setFill,
   setParents,
+  undoAi,
   updateFields,
   type ShapeChoice,
 } from './ops';
@@ -42,6 +45,8 @@ import { DEFAULT_PEN_COLOR, PEN_COLORS, SHAPE_FILLS } from './palette';
 import { pinsOf, type Pin } from './pins';
 import { usePeers, type Peer } from './presence';
 import { ShareDialog } from './ShareDialog';
+import { useAiEdits, type AiEditEntry } from './useAiEdits';
+import { useAiJobs } from './useAiJobs';
 import { useBoardSession, type ConnectionStatus } from './useBoardSession';
 import { useCommentLink, useComments, type CommentDraft } from './useComments';
 import { useVersionHistory } from './useVersionHistory';
@@ -206,8 +211,12 @@ function BoardView({ board, user, token }: { board: Board; user: User; token: st
   const [shapes, setShapes] = useState<ShapeChoice>({ rect: 'default', ellipse: 'default' });
   const clipboard = useRef<BoardObject[]>([]);
   // What is docked beside the canvas.
-  const [panel, setPanel] = useState<'history' | 'comments' | null>(null);
-  if (panel === 'history' && !editable) setPanel(null);
+  const [panel, setPanel] = useState<'history' | 'comments' | 'ai' | null>(null);
+  if ((panel === 'history' || panel === 'ai') && !editable) setPanel(null);
+  const ai = useAiJobs(board.id, editable && !denied, status, user.id);
+  const aiEdits = useAiEdits(session?.doc ?? null);
+  const canvasRef = useRef<CanvasHandle>(null);
+  const [focus, setFocus] = useState<{ ids: string[]; key: number } | null>(null);
   const comments = useComments(board.id, status);
   const [commentDraft, setCommentDraft] = useState<CommentDraft | null>(null);
   const [threadId, setThreadId] = useState<string | null>(null);
@@ -280,6 +289,24 @@ function BoardView({ board, user, token }: { board: Board; user: User; token: st
     session?.undoManager.stopCapturing();
   };
 
+  // A preview is left first, so that the change to the live board is seen.
+  const undoAiChange = (jobId: string) => {
+    if (!session) return;
+    history.back();
+    step(() => undoAi(session.doc, jobId));
+  };
+
+  const showAiChange = (edit: AiEditEntry) => {
+    const made = new Set(edit.created.map(({ id }) => id));
+    const created = objects.filter((object) => made.has(object.id));
+    const frames = created.filter((object) => object.type === 'frame');
+    const ids = (frames.length > 0 ? frames : created).map((object) => object.id);
+    history.back();
+    // Nothing is selected: the properties panel would cover what is being shown.
+    setSelection([]);
+    setFocus((last) => ({ ids, key: (last?.key ?? 0) + 1 }));
+  };
+
   const arrange = (direction: ReorderDirection) => {
     if (session) step(() => arrangeObjects(session.doc, liveSelection, direction));
   };
@@ -317,10 +344,10 @@ function BoardView({ board, user, token }: { board: Board; user: User; token: st
       if (mod) {
         if (key === 'z' && !event.shiftKey) {
           event.preventDefault();
-          session.undoManager.undo();
+          session.aiUndo.undo();
         } else if ((key === 'z' && event.shiftKey) || key === 'y') {
           event.preventDefault();
-          session.undoManager.redo();
+          session.aiUndo.redo();
         } else if (key === 'a') {
           event.preventDefault();
           setSelection(objects.map((object) => object.id));
@@ -446,6 +473,16 @@ function BoardView({ board, user, token }: { board: Board; user: User; token: st
             History
           </button>
         )}
+        {editable && !denied && (
+          <button
+            type="button"
+            aria-pressed={panel === 'ai'}
+            style={{ ...ui.secondaryButton, ...pressedStyle(panel === 'ai') }}
+            onClick={() => showPanel(panel === 'ai' ? null : 'ai')}
+          >
+            AI
+          </button>
+        )}
         {!denied && (
           <button
             type="button"
@@ -511,6 +548,8 @@ function BoardView({ board, user, token }: { board: Board; user: User; token: st
                   pins={preview ? NO_PINS : pins}
                   selectedThreadId={threadId}
                   revealKey={revealKey}
+                  focus={focus}
+                  handleRef={canvasRef}
                   onDraft={setCommentDraft}
                   onPinClick={(id) => {
                     showPanel('comments');
@@ -573,16 +612,41 @@ function BoardView({ board, user, token }: { board: Board; user: User; token: st
                   )}
                 </div>
               </div>
-              {history.notice && history.notice.session === session && editable && (
-                <RestoreNotice
-                  key={history.notice.id}
-                  notice={history.notice}
-                  onDismiss={history.dismissNotice}
-                />
-              )}
+              <div style={noticesStyle}>
+                {history.notice && history.notice.session === session && editable && (
+                  <RestoreNotice
+                    key={history.notice.id}
+                    notice={history.notice}
+                    onDismiss={history.dismissNotice}
+                  />
+                )}
+                {editable && session && (
+                  <AiNotices
+                    session={session}
+                    ai={ai}
+                    edits={aiEdits}
+                    onShow={showAiChange}
+                    onUndo={undoAiChange}
+                  />
+                )}
+              </div>
             </div>
           </div>
           {panel === 'history' && <HistoryPanel boardId={board.id} history={history} />}
+          {panel === 'ai' && (
+            <AiPanel
+              objects={objects}
+              selection={liveSelection}
+              online={status === 'online'}
+              ai={ai}
+              edits={aiEdits}
+              onUndo={undoAiChange}
+              onMakeDiagram={() => {
+                const at = canvasRef.current?.viewCentre();
+                if (at) void ai.makeDiagram(at);
+              }}
+            />
+          )}
           {panel === 'comments' && (
             <CommentsPanel
               boardId={board.id}
@@ -918,6 +982,8 @@ const swatchesStyle: CSSProperties = { display: 'flex', flexWrap: 'wrap', gap: 1
 
 const headerStyle: CSSProperties = {
   display: 'flex',
+  // On a phone the buttons take a second row instead of running off the screen.
+  flexWrap: 'wrap',
   alignItems: 'center',
   gap: 16,
   padding: '8px 14px',
@@ -950,6 +1016,20 @@ const overlayStyle: CSSProperties = {
   inset: 0,
   display: 'flex',
   flexDirection: 'column',
+  pointerEvents: 'none',
+};
+
+// Over the top of the canvas, below the zoom buttons, which a wide message would cover. Lets clicks
+// through everywhere but on a message.
+const noticesStyle: CSSProperties = {
+  position: 'absolute',
+  left: 16,
+  right: 16,
+  top: 68,
+  display: 'flex',
+  flexDirection: 'column',
+  alignItems: 'center',
+  gap: 8,
   pointerEvents: 'none',
 };
 
