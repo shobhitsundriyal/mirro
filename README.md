@@ -2,6 +2,8 @@
 
 A realtime collaborative whiteboard. Several people edit one board at once, see each other's cursors, and an AI facilitator can cluster sticky notes, turn text into diagrams and summarise a board.
 
+[ARCHITECTURE.md](ARCHITECTURE.md) explains how it works: merging edits, storing boards, and undoing AI edits.
+
 ## Prerequisites
 
 - Node 24 (see `.nvmrc`)
@@ -44,8 +46,29 @@ The AI features need a Groq key. Create one at console.groq.com, turn on Zero Da
 | `pnpm lint`                         | ESLint for the whole repo                             |
 | `pnpm test`                         | Run tests                                             |
 | `pnpm test:integration`             | API + sync + Postgres tests; needs `pnpm infra:up`    |
+| `pnpm test:e2e`                     | Browser tests on their own local stack; see below     |
 | `pnpm seed:board`                   | Create a 2,000-object board and print a share link    |
 | `pnpm format` / `pnpm format:check` | Prettier write or check                               |
+
+## Browser tests
+
+`pnpm test:e2e` builds the app and tests it in Chromium: six people editing at once, working offline, loading 2,000 objects, the AI with undo, and the roles. It needs `pnpm infra:up`, and once:
+
+```sh
+pnpm --filter @mirro/e2e exec playwright install chromium
+```
+
+It starts its own services on ports 5273, 4100, 4101 and 4199, with their own database, so `pnpm dev` can keep running. A stand-in answers for Groq.
+
+To test a deployed site that has `EVAL_HOOKS=1`:
+
+```sh
+E2E_BASE_URL=https://board.example.com pnpm test:e2e
+```
+
+That deletes the boards it makes, but leaves their test users behind. It skips sign-up, and also the AI test unless `E2E_REMOTE_AI=1`, which calls the real model. `E2E_LOAD_BUDGET_MS` changes the 2,000 ms allowed for the big board.
+
+GitHub runs every check on each push to `main` and each pull request (`.github/workflows/ci.yml`).
 
 ## Deploying
 

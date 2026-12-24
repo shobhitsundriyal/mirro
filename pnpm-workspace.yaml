@@ -2,6 +2,7 @@ packages:
   - apps/*
   - packages/*
   - tests
+  - e2e
 
 # pnpm 11 blocks dependency build scripts by default. esbuild (pulled in by tsx, tsup and vite)
 # needs its postinstall step to fetch its native binary. msgpackr-extract (from bullmq) is an

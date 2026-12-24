@@ -89,7 +89,7 @@ export interface ConnectorLike {
 
 /**
  * The flat point list Konva's Arrow takes, or null when either end is missing.
- * A connector to a deleted shape is hidden, and the next local edit removes it.
+ * A connector to a deleted shape is hidden, and comes back if the delete is undone.
  */
 export function connectorPoints(
   connector: ConnectorLike,

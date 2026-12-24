@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Orientation for anyone, human or AI, working on this repo. `PLAN.md` holds the full design and the stage plan, and `README.md` covers setup, scripts and deploying. When you change behaviour described here, update this file in the same commit.
+Orientation for anyone, human or AI, working on this repo. `ARCHITECTURE.md` explains how it works, `PLAN.md` holds the full design and the stage plan, and `README.md` covers setup, scripts and deploying. When you change behaviour described here, update this file in the same commit.
 
 ## What Mirro is
 
@@ -15,6 +15,7 @@ A realtime collaborative whiteboard. The deadline is production by 2026-12-25.
 | `packages/shared` | Zod schemas, roles, limits, and the Yjs board helpers                       |
 | `packages/db`     | Drizzle schema, migrations and access queries                               |
 | `tests`           | Integration tests against real Postgres, API and sync; the board seeder     |
+| `e2e`             | Playwright tests in real browsers, local or against a deployed site         |
 
 ## Rules that must not be broken
 
@@ -64,7 +65,9 @@ A realtime collaborative whiteboard. The deadline is production by 2026-12-25.
 
 - **S4:** the AI facilitator, with Group notes, Text to diagram and Summarise. See below.
 
-Next: S5 (hardening), S6 (extras).
+- **S5:** browser tests (`e2e`), GitHub checks and `ARCHITECTURE.md`. The browser tests have not been run against production yet.
+
+Next: S6 (extras).
 
 ## Decisions worth knowing
 
@@ -94,7 +97,8 @@ Next: S5 (hardening), S6 (extras).
 ## Working here
 
 - `pnpm dev` starts everything. Someone may already be running it, so do not stop servers you did not start.
-- Before calling work done, run `pnpm lint`, `pnpm typecheck`, `pnpm test`, `pnpm test:integration` (needs `pnpm infra:up`) and `pnpm format:check`.
+- Before calling work done, run `pnpm lint`, `pnpm typecheck`, `pnpm test`, `pnpm test:integration` (needs `pnpm infra:up`), `pnpm test:e2e` and `pnpm format:check`.
+- The browser tests read the canvas from Konva's scene graph (`e2e/helpers/canvas.ts`). Changing how `ObjectsLayer.tsx` or `shapes.tsx` nests its nodes may need a change there.
 - New behaviour needs a test. Check visible changes in a browser, and anything about sharing with two accounts.
 - Opus plans and reviews; Sonnet (complex) and Haiku (simple) subagents write the code.
 - Ask before committing, pushing to `main` or deploying.
@@ -103,6 +107,7 @@ Next: S5 (hardening), S6 (extras).
 
 - At phone width a side panel (History, Comments, AI) leaves only a strip of the canvas.
 - When a board is deleted, other people's browsers keep their local copy of it, which the app no longer shows.
+- An offline edit can be lost if the page is killed within milliseconds of it, before the browser has written it down.
 - Someone removed while their board is closed keeps the local copy in their browser.
 - The Space key does not activate a focused button on the board page, because the canvas uses it to pan.
 - Two people can get the same cursor colour.

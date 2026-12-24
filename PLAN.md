@@ -128,10 +128,10 @@ doc.getMap('aiEdits')   : jobId → { kind, requestedBy, objectIds, inverse, und
 - `text` is a **Y.Text**, so two people typing in the same sticky merge at the character level.
 
 ### How a conflict is resolved (walkthrough answer)
-- Two users set the same field at once: Yjs map keys use deterministic last-writer-wins. Ordering uses Lamport clocks, and client ID breaks ties. Every replica picks the same winner with no coordination.
+- Two users set the same field at once: if one person had already seen the other's change, the later one wins. If the two were truly concurrent, Yjs picks the one from the higher client ID. No clock is compared, and every replica picks the same winner with no coordination.
 - Concurrent text edits: the YATA sequence CRDT merges both inserts, and nothing is lost.
 - One user deletes while another moves: delete wins, because the entry is removed. The move edits a map that no longer exists.
-- Connector to a deleted shape: the renderer hides dangling connectors, and the next local edit cleans them up.
+- Connector to a deleted shape: the renderer hides the dangling connector. It comes back if the delete is undone.
 
 ### Postgres (Drizzle)
 ```
@@ -305,7 +305,7 @@ Enabled only when `EVAL_HOOKS=1`.
 
 ## 13. Open TODOs
 - [x] Choose the LLM provider and model for the AI worker: Groq's free plan (see section 1)
-- [ ] Before deploying S4: add `GROQ_API_KEY` to `deploy/.env` on the server
+- [x] Before deploying S4: add `GROQ_API_KEY` to `deploy/.env` on the server
 - [x] Choose the deployment host (S2.5): one Hostinger KVM 2 VPS
 - [x] Create the public GitHub repo (https://github.com/shobhitsundriyal/mirro)
 - [x] S2: when sync sends a `{type:'role'}` message, the web client must drop its local doc and resync. Otherwise edits made while read-only stay stuck, or get uploaded after a promotion
